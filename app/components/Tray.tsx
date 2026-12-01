@@ -2,7 +2,7 @@
 import { Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { getVersion, getName } from "@tauri-apps/api/app";
 import { TrayIcon, type TrayIconOptions } from "@tauri-apps/api/tray";
-import {useEffect, useRef} from "react";
+import {useCallback, useEffect, useRef} from "react";
 import {resolveResource} from "@tauri-apps/api/path";
 import {useAppSelector} from "@/app/lib/hook";
 import {receiverStart, receiverStop} from "@/app/lib/server";
@@ -21,32 +21,50 @@ const Tray = () => {
         runningRef.current = running
     }, [running])
 
-
-    useEffect(() => {
-        createTrayIcon().finally();
+    const getTrayById = useCallback(() => {
+        return TrayIcon.getById(TRAY_ID);
     }, []);
 
-    const updateTrayMenu = async () => {
-        const tray = await getTrayById();
+    const show = useCallback(async () => {
+        await invokeCommand('show_window');
+    }, []);
 
-        if (!tray) return;
+    // Reads runningRef instead of `running` so this callback keeps a stable
+    // identity. The mount-only tray creation effect depends on it.
+    const getTrayMenu = useCallback(async () => {
+        const version = await getVersion();
+        const name = await getName();
 
-        const menu = await getTrayMenu();
+        const items = await Promise.all([
+            MenuItem.new({
+                text: runningRef.current
+                    ? 'Stop'
+                    : 'Start',
+                action: () => runningRef.current ? receiverStop() : receiverStart(),
+            }),
+            MenuItem.new({
+                text: `Show window`,
+                action: show,
+            }),
+            PredefinedMenuItem.new({ item: "Separator" }),
+            MenuItem.new({
+                text: `${name} v${version}`,
+                enabled: false,
+            }),
+            MenuItem.new({
+                text: `Relaunch`,
+                action: () => persistRunningStateAndRelaunch(runningRef.current),
+            }),
+            MenuItem.new({
+                text: `Exit`,
+                action: () => invokeCommand('request_exit'),
+            }),
+        ]);
 
-        await tray.setMenu(menu);
-    };
+        return Menu.new({ items });
+    }, [show]);
 
-
-    useEffect(() => {
-        updateTrayMenu();
-    }, [running]);
-
-
-    const getTrayById = () => {
-        return TrayIcon.getById(TRAY_ID);
-    };
-
-    const createTrayIcon = async () => {
+    const createTrayIcon = useCallback(async () => {
 
         const tray = await getTrayById();
         const version = await getVersion();
@@ -70,47 +88,25 @@ const Tray = () => {
         };
 
         return TrayIcon.new(options);
-    };
+    }, [getTrayById, getTrayMenu]);
 
+    const updateTrayMenu = useCallback(async () => {
+        const tray = await getTrayById();
 
-    const show = async () => {
-        await invokeCommand('show_window');
-    }
+        if (!tray) return;
 
-    const getTrayMenu = async () => {
-        const version = await getVersion();
-        const name = await getName();
+        const menu = await getTrayMenu();
 
-        const items = await Promise.all([
-            MenuItem.new({
-                text: running
-                    ? 'Stop'
-                    : 'Start',
-                action: () => running ? receiverStop() : receiverStart(),
-            }),
-            MenuItem.new({
-                text: `Show window`,
-                action: show,
-            }),
-            PredefinedMenuItem.new({ item: "Separator" }),
-            MenuItem.new({
-                text: `${name} v${version}`,
-                enabled: false,
-            }),
-            MenuItem.new({
-                text: `Relaunch`,
-                action: () => persistRunningStateAndRelaunch(runningRef.current),
-            }),
-            MenuItem.new({
-                text: `Exit`,
-                action: () => invokeCommand('request_exit'),
-            }),
-        ]);
+        await tray.setMenu(menu);
+    }, [getTrayById, getTrayMenu]);
 
-        return Menu.new({ items });
-    };
+    useEffect(() => {
+        createTrayIcon().finally();
+    }, [createTrayIcon]);
 
-
+    useEffect(() => {
+        updateTrayMenu();
+    }, [running, updateTrayMenu]);
 
     return <></>;
 };

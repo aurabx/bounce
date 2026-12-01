@@ -25,17 +25,16 @@ export default function PacsServices() {
     const [echoes, setEchoes] = useState<Record<string, EchoState>>({})
 
     useEffect(() => {
-        loadFromCache()
-    }, [])
-
-    const loadFromCache = async () => {
-        try {
-            const cached = await invokeCommand('list_pacs_services')
-            dispatch(setDicomServices(cached))
-        } catch (err) {
-            console.error('Failed to load cached PACS services:', err)
+        const loadFromCache = async () => {
+            try {
+                const cached = await invokeCommand('list_pacs_services')
+                dispatch(setDicomServices(cached))
+            } catch (err) {
+                console.error('Failed to load cached PACS services:', err)
+            }
         }
-    }
+        loadFromCache()
+    }, [dispatch])
 
     const refresh = async () => {
         setRefreshing(true)

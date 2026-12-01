@@ -1,7 +1,7 @@
 'use client';
 
 import {load} from '@tauri-apps/plugin-store';
-import {Suspense, useEffect, useState, ChangeEvent, FormEvent, MouseEvent} from 'react'
+import {Suspense, useCallback, useEffect, useState, ChangeEvent, FormEvent, MouseEvent} from 'react'
 import {fields, fieldKeys} from "@/app/lib/fields";
 import SelectInput from "@/app/components/Fields/SelectInput";
 import { Alert, AlertTitle, AlertDescription } from "@/app/components/ui/alert";
@@ -24,6 +24,13 @@ const hourOptions: { [hour: string]: string } = Object.fromEntries(
         `${String(hour).padStart(2, '0')}:00`,
     ])
 );
+
+const deriveEnv = (apiKey: string | null | undefined): string | null => {
+    if (!apiKey) return null;
+    const parts = apiKey.split('_');
+    const last = parts[parts.length - 1];
+    return ['local', 'dev', 'staging'].includes(last) ? last : null;
+};
 
 export default function Settings() {
 
@@ -51,13 +58,6 @@ export default function Settings() {
         checkAndDownload,
         restartApp,
     } = useUpdate();
-
-    const deriveEnv = (apiKey: string | null | undefined): string | null => {
-        if (!apiKey) return null;
-        const parts = apiKey.split('_');
-        const last = parts[parts.length - 1];
-        return ['local', 'dev', 'staging'].includes(last) ? last : null;
-    };
 
     const save = async (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -150,7 +150,7 @@ export default function Settings() {
     }
 
 
-    const loadStore = async () => {
+    const loadStore = useCallback(async () => {
         let store =  await load('store.json', { autoSave: false, defaults: {} });
 
         let data: { [key: string]: any } = {}
@@ -184,7 +184,7 @@ export default function Settings() {
         setAutoUpdateStart(String((await store.get('auto_update_window_start')) ?? '0'))
         setAutoUpdateEnd(String((await store.get('auto_update_window_end')) ?? '0'))
         setStartReceiverOnStart(((await store.get('start_receiver_on_start')) as string) ?? 'no')
-    }
+    }, []);
 
     const persistAutoUpdate = async (updates: {
         auto_update?: string,
@@ -275,7 +275,7 @@ export default function Settings() {
                 await verifyConnectivity(dispatch);
             }
         })
-    }, [dispatch])
+    }, [dispatch, loadStore])
 
     // When the user types a new key in the form, reflect the implied env in
     // the warning banner immediately. We deliberately do not derive env from
