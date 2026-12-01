@@ -2,7 +2,7 @@ use crate::aura::aura_api::validate_calling_ae_title;
 use crate::db::database::Database;
 use crate::db::models::Study;
 use crate::receiver::dicom_server::DICOMServer;
-use crate::{log_error, log_info};
+use crate::{log_debug, log_error, log_info};
 use dicom::object::InMemDicomObject;
 use dicom_dictionary_std::tags;
 use serde::{Deserialize, Serialize};
@@ -180,7 +180,9 @@ impl Metadata {
         let incoming_calling_ae_title = match validate_calling_ae_title(calling_ae_title) {
             Ok(title) => Some(title),
             Err(reason) => {
-                log_info!(
+                // Debug, not info: this runs once per instance, and a
+                // 2,000-instance study would otherwise ship 2,000 lines.
+                log_debug!(
                     "Not storing calling AE title for study {:?}: {}",
                     study_uid,
                     reason

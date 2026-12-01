@@ -79,7 +79,7 @@ impl AuraApi {
         let json_content = fs::read_to_string(&json_path)?;
         let json_value: Value = serde_json::from_str::<Value>(&json_content)?;
         let studies = json_value.get("studies").ok_or_else(|| {
-            anyhow::anyhow!("metadata for study {} has no studies object", study_uid)
+            anyhow::anyhow!("metadata for study {:?} has no studies object", study_uid)
         })?;
 
         // Check for a retrieve marker file. If present, the study was
