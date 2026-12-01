@@ -44,7 +44,7 @@
   },
   "productName": "Aurabox Bounce",
   "mainBinaryName": "Aurabox Bounce",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "identifier": "com.aurabox.bounce",
   "plugins": {
     "updater": {

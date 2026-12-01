@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.5] - 2026-12-01
+
+### Internal
+
+- Bumped `cross-spawn` to 7.1.2 to address CVE-2026-137199.
+- Upgraded the `zip` crate from 5.1.1 to 9.x to address a critical advisory and several related archive advisories.
+- Bumped `rustls`, `rustls-webpki`, `openssl`, `h2`, `url`, `cookie`, `crossbeam-epoch`, `serde_with`, `rand`, `webpki-roots` and `zstd` to patched versions (security updates).
+- Overrode the `postcss` version used by Next.js to 8.5.28 (security update).
+- Bumped `source-map-js` and `postcss-selector-parser` to patched versions (security updates).
+
 ## [1.9.4] - 2026-12-01
 
 ### Internal
