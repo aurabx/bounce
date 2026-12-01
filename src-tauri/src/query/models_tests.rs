@@ -872,7 +872,10 @@ mod tests {
                     s.series_uids.as_deref(),
                     Some(&["1.2.3.4.5".to_string(), "1.2.3.4.6".to_string()][..])
                 );
-                assert_eq!(s.source.wado_base_url, "https://uhura.example/dicomweb/v3/raw");
+                assert_eq!(
+                    s.source.wado_base_url,
+                    "https://uhura.example/dicomweb/v3/raw"
+                );
                 assert_eq!(s.source.study_path, "/studies/1.2.3.200");
                 assert_eq!(s.source.jwt, "eyTOKEN");
             }

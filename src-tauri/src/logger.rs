@@ -75,11 +75,7 @@ pub fn start_logtail_sender(config: LogtailConfig) {
         flag.store(config.enable, Ordering::Relaxed);
     }
 
-    let receiver = match LOGTAIL_RX
-        .lock()
-        .expect("LOGTAIL_RX mutex poisoned")
-        .take()
-    {
+    let receiver = match LOGTAIL_RX.lock().expect("LOGTAIL_RX mutex poisoned").take() {
         Some(rx) => rx,
         None => return, // sender already started in a previous call
     };

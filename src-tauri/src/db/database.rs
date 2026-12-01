@@ -168,11 +168,7 @@ impl Database {
             .map(str::to_string);
 
         match self
-            .get_studies_paginated_filtered(
-                offset as i64,
-                limit as i64,
-                trimmed_search.as_deref(),
-            )
+            .get_studies_paginated_filtered(offset as i64, limit as i64, trimmed_search.as_deref())
             .await
         {
             Ok((studies, total_count)) => {
@@ -319,7 +315,8 @@ impl Database {
         offset: i64,
         limit: i64,
     ) -> Result<(Vec<Study>, i64)> {
-        self.get_studies_paginated_filtered(offset, limit, None).await
+        self.get_studies_paginated_filtered(offset, limit, None)
+            .await
     }
 
     /// Paginated study fetch with an optional free-text filter applied
@@ -738,11 +735,10 @@ impl Database {
 
         match trimmed {
             None => {
-                let total_count: i64 =
-                    sqlx::query_scalar("SELECT COUNT(*) FROM upload_attempts")
-                        .fetch_one(&self.pool)
-                        .await
-                        .context("Failed to get total upload attempts count")?;
+                let total_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM upload_attempts")
+                    .fetch_one(&self.pool)
+                    .await
+                    .context("Failed to get total upload attempts count")?;
 
                 let attempts = sqlx::query_as::<_, UploadAttempt>(
                     "SELECT * FROM upload_attempts \
@@ -843,7 +839,10 @@ impl Database {
                 })
             }
             Err(e) => {
-                log_error!("Error fetching paginated upload attempts from database: {}", e);
+                log_error!(
+                    "Error fetching paginated upload attempts from database: {}",
+                    e
+                );
 
                 serde_json::json!({
                     "attempts": [],

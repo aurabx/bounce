@@ -47,8 +47,11 @@ pub struct EchoReport {
 /// directly to the user.
 pub async fn execute_cecho(calling_ae: &str, pacs: &PacsService) -> Result<EchoReport, String> {
     let started = Instant::now();
-    let result =
-        tokio::time::timeout(CECHO_TIMEOUT, execute_cecho_inner(calling_ae, pacs, started)).await;
+    let result = tokio::time::timeout(
+        CECHO_TIMEOUT,
+        execute_cecho_inner(calling_ae, pacs, started),
+    )
+    .await;
 
     match result {
         Ok(inner) => inner,
@@ -201,8 +204,7 @@ async fn receive_cecho_response(
                         .map_err(|e| format!("C-ECHO: failed to parse RSP command: {}", e))?;
 
                         let status = extract_status(&cmd_obj)?;
-                        let error_comment =
-                            extract_string_optional(&cmd_obj, Tag(0x0000, 0x0902));
+                        let error_comment = extract_string_optional(&cmd_obj, Tag(0x0000, 0x0902));
 
                         return Ok(CechoResponse {
                             status,
@@ -216,10 +218,7 @@ async fn receive_cecho_response(
                 return Err("C-ECHO: PACS released association before responding".to_string());
             }
             Pdu::AbortRQ { source } => {
-                return Err(format!(
-                    "C-ECHO: PACS aborted association: {:?}",
-                    source,
-                ));
+                return Err(format!("C-ECHO: PACS aborted association: {:?}", source,));
             }
             _ => {}
         }

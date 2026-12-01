@@ -32,10 +32,7 @@ pub fn load_cached_services(app: &AppHandle) -> Vec<DicomService> {
 /// Write the PACS services list to the cache, replacing any previous value.
 /// Errors from the underlying store are returned as a string suitable for
 /// surfacing to the UI.
-pub fn save_cached_services(
-    app: &AppHandle,
-    services: &[DicomService],
-) -> Result<(), String> {
+pub fn save_cached_services(app: &AppHandle, services: &[DicomService]) -> Result<(), String> {
     let store = app
         .store(STORE_FILE)
         .map_err(|e| format!("Failed to open settings store: {}", e))?;

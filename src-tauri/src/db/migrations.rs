@@ -62,9 +62,21 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     // "ADD COLUMN IF NOT EXISTS", so each ADD is run individually and a
     // "duplicate column name" error is swallowed to keep the migration
     // re-runnable (consistent with the IF NOT EXISTS blocks above).
-    add_column_if_missing(pool, "ALTER TABLE studies ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0").await?;
-    add_column_if_missing(pool, "ALTER TABLE studies ADD COLUMN last_attempt_at DATETIME").await?;
-    add_column_if_missing(pool, "ALTER TABLE studies ADD COLUMN next_retry_at DATETIME").await?;
+    add_column_if_missing(
+        pool,
+        "ALTER TABLE studies ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    add_column_if_missing(
+        pool,
+        "ALTER TABLE studies ADD COLUMN last_attempt_at DATETIME",
+    )
+    .await?;
+    add_column_if_missing(
+        pool,
+        "ALTER TABLE studies ADD COLUMN next_retry_at DATETIME",
+    )
+    .await?;
     add_column_if_missing(pool, "ALTER TABLE studies ADD COLUMN last_error TEXT").await?;
 
     // Index supporting the retry scheduler's "due for retry" query.

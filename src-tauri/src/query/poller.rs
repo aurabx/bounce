@@ -73,11 +73,7 @@ async fn run_poll_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) {
 }
 
 /// Single poll cycle: fetch pending queries and jobs, execute each.
-async fn poll_and_execute(
-    app: &AppHandle,
-    api: &AuraApi,
-    send_semaphore: &Arc<Semaphore>,
-) {
+async fn poll_and_execute(app: &AppHandle, api: &AuraApi, send_semaphore: &Arc<Semaphore>) {
     let config = load_config(app.clone());
 
     // Skip polling if no API key is configured
@@ -127,7 +123,12 @@ async fn poll_and_execute(
                 MAX_CONCURRENT_SENDS,
             );
             for send in sends {
-                spawn_send(api.clone(), config.ae_title.clone(), send_semaphore.clone(), send);
+                spawn_send(
+                    api.clone(),
+                    config.ae_title.clone(),
+                    send_semaphore.clone(),
+                    send,
+                );
             }
         }
     }
@@ -166,22 +167,14 @@ fn split_jobs(jobs: Vec<Job>) -> (Vec<RetrieveJob>, Vec<SendJob>) {
 
 /// Spawn a send into a bounded background task so the poll loop is never
 /// blocked by a slow remote PACS.
-fn spawn_send(
-    api: AuraApi,
-    calling_ae: String,
-    semaphore: Arc<Semaphore>,
-    job: SendJob,
-) {
+fn spawn_send(api: AuraApi, calling_ae: String, semaphore: Arc<Semaphore>, job: SendJob) {
     tokio::spawn(async move {
         // The permit is released when this function returns regardless of the
         // outcome, so a stuck send eventually frees its slot via timeout.
         let _permit = match semaphore.acquire_owned().await {
             Ok(p) => p,
             Err(_) => {
-                log_error!(
-                    "Send {}: semaphore closed, dropping job",
-                    job.id,
-                );
+                log_error!("Send {}: semaphore closed, dropping job", job.id,);
                 return;
             }
         };

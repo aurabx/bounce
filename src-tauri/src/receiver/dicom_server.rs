@@ -455,10 +455,7 @@ impl DICOMServer {
                                             data_value.presentation_context_id,
                                             move_msg_id,
                                             &[
-                                                (
-                                                    "move_destination",
-                                                    move_destination_ae.clone(),
-                                                ),
+                                                ("move_destination", move_destination_ae.clone()),
                                                 (
                                                     "priority",
                                                     dimse::format_optional_u16(
@@ -520,12 +517,10 @@ impl DICOMServer {
                                         .whatever_context("missing presentation context")?;
                                     let ts = &presentation_context.transfer_syntax;
 
-                                    let transfer_syntax = TransferSyntaxRegistry
-                                        .get(ts)
-                                        .whatever_context(format!(
-                                            "unsupported transfer syntax: {}",
-                                            ts
-                                        ))?;
+                                    let transfer_syntax =
+                                        TransferSyntaxRegistry.get(ts).whatever_context(
+                                            format!("unsupported transfer syntax: {}", ts),
+                                        )?;
                                     let obj = InMemDicomObject::read_dataset_with_ts(
                                         instance_buffer.as_slice(),
                                         transfer_syntax,

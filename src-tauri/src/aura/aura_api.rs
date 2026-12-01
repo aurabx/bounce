@@ -1,7 +1,7 @@
 use crate::aura::query_api::{MoveResolveOutcome, QueryApiClient};
 use crate::query::models::{
-    CfindResult, FindStudiesResponse, FindStudyRequest, MoveResolveRequest,
-    PendingEchosResponse, PendingJobsResponse, PendingQueriesResponse, ServicesResponse,
+    CfindResult, FindStudiesResponse, FindStudyRequest, MoveResolveRequest, PendingEchosResponse,
+    PendingJobsResponse, PendingQueriesResponse, ServicesResponse,
 };
 use crate::{load_config, log_info};
 use anyhow::Error;

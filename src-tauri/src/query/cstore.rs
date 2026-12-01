@@ -100,11 +100,17 @@ struct AttemptError {
 
 impl AttemptError {
     fn transient(msg: impl Into<String>) -> Self {
-        Self { message: msg.into(), transient: true }
+        Self {
+            message: msg.into(),
+            transient: true,
+        }
     }
 
     fn fatal(msg: impl Into<String>) -> Self {
-        Self { message: msg.into(), transient: false }
+        Self {
+            message: msg.into(),
+            transient: false,
+        }
     }
 }
 
@@ -158,8 +164,7 @@ async fn execute_cstore_inner(
             .iter()
             .filter(|obj| {
                 let uid = sop_instance_uid(obj).unwrap_or_default();
-                !acked.contains(&uid)
-                    && !report.failures.iter().any(|f| f.sop_instance_uid == uid)
+                !acked.contains(&uid) && !report.failures.iter().any(|f| f.sop_instance_uid == uid)
             })
             .collect();
 
@@ -192,10 +197,7 @@ async fn execute_cstore_inner(
                 );
                 return Ok(report);
             }
-            Err(e) if e.transient
-                && !acked.is_empty()
-                && reopens < MAX_ASSOCIATION_REOPENS =>
-            {
+            Err(e) if e.transient && !acked.is_empty() && reopens < MAX_ASSOCIATION_REOPENS => {
                 reopens += 1;
                 let delay_secs = 1u64 << reopens; // 2, 4, 8
                 log_info!(
@@ -226,10 +228,7 @@ async fn execute_cstore_inner(
 fn collect_sop_classes(
     instances: &[FileDicomObject<InMemDicomObject>],
 ) -> Result<Vec<String>, String> {
-    let mut sop_classes: Vec<String> = instances
-        .iter()
-        .filter_map(sop_class_uid)
-        .collect();
+    let mut sop_classes: Vec<String> = instances.iter().filter_map(sop_class_uid).collect();
     sop_classes.sort();
     sop_classes.dedup();
 
@@ -282,13 +281,12 @@ async fn attempt_batch(
         options = options.with_presentation_context(sop_class.clone(), proposed_ts.clone());
     }
 
-    let mut association = options
-        .establish_async(&addr)
-        .await
-        .map_err(|e| AttemptError::transient(format!(
+    let mut association = options.establish_async(&addr).await.map_err(|e| {
+        AttemptError::transient(format!(
             "failed to establish association with {}: {}",
             addr, e,
-        )))?;
+        ))
+    })?;
 
     log_info!(
         "C-STORE: association established with {} ({} accepted contexts)",
@@ -445,15 +443,14 @@ async fn attempt_batch(
         }
 
         // Receive the C-STORE-RSP for this instance.
-        let result = match receive_cstore_response(&mut association, &command_ts, &sop_instance)
-            .await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = association.abort().await;
-                return Err(e);
-            }
-        };
+        let result =
+            match receive_cstore_response(&mut association, &command_ts, &sop_instance).await {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = association.abort().await;
+                    return Err(e);
+                }
+            };
 
         dimse::log_scu_response(
             &pacs.ae_title,
@@ -528,8 +525,7 @@ async fn receive_cstore_response(
 
                         let status = extract_status(&cmd_obj)
                             .map_err(|e| AttemptError::fatal(e.to_string()))?;
-                        let error_comment =
-                            extract_string_optional(&cmd_obj, Tag(0x0000, 0x0902));
+                        let error_comment = extract_string_optional(&cmd_obj, Tag(0x0000, 0x0902));
 
                         if status == 0xFF00 {
                             // Pending — should not occur for C-STORE per the
