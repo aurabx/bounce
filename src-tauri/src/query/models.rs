@@ -504,9 +504,11 @@ pub struct MoveResolveResponse {
 
 /// Payload sent to `POST /api/bounce/status`.
 ///
-/// `bind_ip` is `None` when the receiver listens on all interfaces. The
-/// optional fields serialise as JSON `null` rather than being omitted, because
-/// the API contract lists every field in every request.
+/// `port` is the port the receiver actually bound. It can differ from the
+/// configured port, for example when the configured port is 0. `bind_ip` is
+/// `None` when the receiver listens on all interfaces. The optional fields
+/// serialise as JSON `null` rather than being omitted, because the API contract
+/// lists every field in every request.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct GatewayStatusPayload {
     pub ae_title: String,

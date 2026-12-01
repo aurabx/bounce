@@ -1301,6 +1301,44 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("404"), "Error should mention 404: {}", err);
+        assert!(
+            err.contains("does not support /api/bounce/status"),
+            "Error should say this Aura lacks the route: {}",
+            err
+        );
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn test_report_status_truncates_long_error_body() {
+        let mut server = mockito::Server::new_async().await;
+        let long_body = "x".repeat(2000);
+        let mock = server
+            .mock("POST", "/api/bounce/status")
+            .with_status(500)
+            .with_body(long_body)
+            .create_async()
+            .await;
+
+        let client = make_client(&server.url());
+        let result = client.report_status(&sample_status_payload()).await;
+
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(
+            err.contains("HTTP 500"),
+            "Error should mention 500: {}",
+            err
+        );
+        assert!(
+            err.ends_with("... (truncated)"),
+            "Long body should be cut and marked: {}",
+            err
+        );
+        assert!(
+            !err.contains(&"x".repeat(501)),
+            "Body should keep at most about 500 characters"
+        );
         mock.assert_async().await;
     }
 

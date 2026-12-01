@@ -16,6 +16,25 @@ use crate::query::models::{
 };
 use reqwest::Client;
 use serde_json::Value;
+use std::time::Duration;
+
+/// How long a gateway status request may take before it is abandoned.
+///
+/// Only the status request uses this limit. Other Aura calls keep their
+/// existing behaviour.
+const GATEWAY_STATUS_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Most response characters kept in a gateway status error. Longer bodies are cut.
+const GATEWAY_STATUS_BODY_LOG_CHARS: usize = 500;
+
+/// Cut a response body to a length that is safe to put in one log line.
+fn truncate_for_log(body: &str) -> String {
+    if body.chars().count() <= GATEWAY_STATUS_BODY_LOG_CHARS {
+        return body.to_string();
+    }
+    let kept: String = body.chars().take(GATEWAY_STATUS_BODY_LOG_CHARS).collect();
+    format!("{}... (truncated)", kept)
+}
 
 /// HTTP client for query-related Aurabox API endpoints.
 ///
@@ -543,8 +562,9 @@ impl QueryApiClient {
     /// Report this gateway's DICOM receiver configuration to Aura.
     ///
     /// Calls `POST {base_url}/api/bounce/status`. Any 2xx response counts as
-    /// success. Older Aura versions do not serve this route and answer 404,
-    /// which is returned as an error like any other non-2xx status.
+    /// success. An older Aura answers 404 because it does not serve this route
+    /// yet, and that case gets its own error text. The request gives up after
+    /// [`GATEWAY_STATUS_TIMEOUT`].
     pub async fn report_status(&self, payload: &GatewayStatusPayload) -> anyhow::Result<()> {
         let url = format!("{}/api/bounce/status", self.base_url);
 
@@ -555,16 +575,23 @@ impl QueryApiClient {
             .header("Accept", "application/json")
             .header("Authorization", format!("Bearer {}", self.api_key))
             .json(payload)
+            .timeout(GATEWAY_STATUS_TIMEOUT)
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
+        let status = response.status();
+        if status.as_u16() == 404 {
+            return Err(anyhow::anyhow!(
+                "this Aura does not support /api/bounce/status yet (HTTP 404)"
+            ));
+        }
+
+        if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
             return Err(anyhow::anyhow!(
-                "Failed to report gateway status: HTTP {} - {}",
+                "HTTP {} - {}",
                 status,
-                body,
+                truncate_for_log(&body),
             ));
         }
 

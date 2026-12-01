@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Bounce reports its receiver details to Aura once the receiver starts listening: AE title, bound port, bind address, detected LAN address and version.
+
+### Fixed
+
+- The receiver no longer crashes at startup when the LAN address cannot be detected. The Network endpoint row shows "unavailable" instead.
+
 ## [1.9.5] - 2026-12-01
 
 ### Internal
