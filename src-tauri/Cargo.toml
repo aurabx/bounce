@@ -38,7 +38,7 @@ chrono = { version = "0.4", features = ["serde"] }
 
 # Miscellaneous utilities
 anyhow = "1.0.79"
-zip = "5.1.1"
+zip = "9.0.5"
 walkdir = "2.5.0"
 fs2 = "0.4.3"
 snafu = "0.8"
