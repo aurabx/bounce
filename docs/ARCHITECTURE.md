@@ -278,11 +278,12 @@ is implemented three times — same wire-level shape, different job context.
   job. Authenticity is therefore anchored on the Aurabox API call (TLS +
   scoped API key). A compromised Aurabox tenancy could redirect Bounce to an
   arbitrary host; this is an accepted trust boundary for v1.
-- **No local fallback.** If Aurabox is unreachable, Bounce cannot perform any
-  outbound DIMSE operation, because it cannot fetch jobs and has no
-  operator-supplied PACS list. The last list fetched from Aurabox stays cached
-  for the PACS tab and the SCP allow-list. This is intentional: a single source
-  of truth eliminates drift between cloud and on-prem service catalogs.
+- **No local fallback.** If Aurabox is unreachable, job-driven outbound
+  operations (C-FIND, C-MOVE, C-STORE SCU) stop, because those jobs arrive only
+  in the polled jobs feed. The PACS tab's Echo still works, because it runs
+  against the cached list. The last list fetched from Aurabox stays cached for
+  the PACS tab and the SCP allow-list. This is intentional: a single source of
+  truth eliminates drift between cloud and on-prem service catalogs.
 
 ### What this means for changes
 
@@ -412,7 +413,7 @@ consequences:
 - **Outbound DIMSE requires Aurabox.** C-FIND, C-MOVE, and C-STORE SCU jobs
   all originate from the polled jobs feed. Bounce holds no offline cache of
   jobs. It keeps the last services catalog it fetched, for the PACS tab and the
-  SCP allow-list. A partition stops outbound work entirely.
+  SCP allow-list. A partition stops job-driven outbound work.
 - **Uploads require Aurabox.** Without a fresh `upload_config()` response
   Bounce cannot start a TUS upload; partial/in-flight uploads continue
   against the existing TUS endpoint and resume per the TUS protocol when

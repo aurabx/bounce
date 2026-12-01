@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use super::super::config::Config;
+    use super::super::config::{api_key_from_value, Config};
 
     #[test]
     fn test_region_from_api_key_valid() {
@@ -432,5 +432,24 @@ mod tests {
         };
 
         assert_eq!(config.get_base_dir(), "/custom/path");
+    }
+
+    #[test]
+    fn api_key_from_value_accepts_a_json_string() {
+        assert_eq!(
+            api_key_from_value(Some(serde_json::json!("aura_au_bounce_example"))),
+            Some("aura_au_bounce_example".to_string())
+        );
+    }
+
+    #[test]
+    fn api_key_from_value_treats_missing_and_non_string_values_as_no_key() {
+        assert_eq!(api_key_from_value(None), None);
+        assert_eq!(api_key_from_value(Some(serde_json::json!(42))), None);
+        assert_eq!(
+            api_key_from_value(Some(serde_json::json!({"k": "v"}))),
+            None
+        );
+        assert_eq!(api_key_from_value(Some(serde_json::Value::Null)), None);
     }
 }

@@ -6,7 +6,7 @@ use crate::receiver::cmove_handler;
 use crate::receiver::metadata::Metadata;
 use crate::store::pacs_refresh::{api_key_configured, refresh_if_idle, RefreshThrottle};
 use crate::transmitter::transmission::QueueUpload;
-use crate::{load_config, log_error, log_info, log_warn, receiver, store};
+use crate::{load_config, log_debug, log_error, log_info, log_warn, receiver, store};
 use dicom::core::{DataElement, Tag, VR};
 use dicom::dicom_value;
 use dicom::dictionary_std::tags;
@@ -23,7 +23,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
-use store::config::Config;
+use store::config::{read_api_key, Config};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone)]
@@ -80,7 +80,15 @@ impl std::fmt::Debug for CallerPolicy {
 /// fails. The refresh only updates the cache, and the modality's retry is the
 /// attempt that succeeds.
 fn refresh_after_rejection(app: &AppHandle, throttle: &RefreshThrottle, calling_ae_title: &str) {
-    if !api_key_configured(&load_config(app.clone()).api_key) {
+    // Read without panicking: this runs on the unauthenticated association path.
+    let Some(api_key) = read_api_key(app) else {
+        log_debug!(
+            "PACS refresh after rejected caller {:?} skipped: no readable API key",
+            calling_ae_title
+        );
+        return;
+    };
+    if !api_key_configured(&api_key) {
         return;
     }
     if !throttle.try_acquire(Instant::now()) {
