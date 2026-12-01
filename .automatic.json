@@ -1,8 +1,6 @@
 {
   "agents": [
     "claude",
-    "opencode",
-    "codex",
     "cursor"
   ],
   "contexts": [
@@ -24,22 +22,19 @@
   "file_rules": {
     "_project": [
       "automatic-service",
-      "automatic-general",
-      "automatic-process",
       "automatic-code",
       "automatic-prose",
       "local-git-rules",
-      "thinking-effort",
-      "automatic-workflow",
       "local-rules",
-      "local-long-running-work",
-      "ethics"
+      "process-copy",
+      "general-copy",
+      "automatic-choosing-subagents"
     ]
   },
   "id": "f540e3fc-e2ef-4a14-aa1d-ed8752ff24ba",
   "instruction_mode": "unified",
   "instructions_index_mode": false,
-  "manage_gitignore": false,
+  "manage_gitignore": true,
   "mcp_servers": [
     "automatic",
     "nightowl",
@@ -68,7 +63,8 @@
     "automatic",
     "codex-plans",
     "nightowl",
-    "aurabox-rest-api"
+    "aurabox-rest-api",
+    "subagent-coding-workflow"
   ],
   "tools": [
     "dev-servers"

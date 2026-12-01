@@ -43,3 +43,15 @@ keys/*
 /.claude/
 .codex/
 /.cursor
+
+# BEGIN Automatic-managed
+# Files generated and managed by Automatic. Regenerated on sync; do not edit inside this block.
+/.agents/
+/.automatic/
+/.claude/
+/.cursor/
+/.mcp.json
+/AGENTS.md
+/CLAUDE.local.md
+/CLAUDE.md
+# END Automatic-managed
