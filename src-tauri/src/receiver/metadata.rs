@@ -31,6 +31,11 @@ pub struct StudyInfo {
     pub study_date: Option<String>,
     pub study_time: Option<String>,
     pub tz_offset: Option<String>,
+    /// AE title of the modality that first sent the study. Mirrors the
+    /// `studies` row. Left out of the JSON when unset, so older files parse
+    /// and are not rewritten with an extra key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calling_ae_title: Option<String>,
     pub series: HashMap<String, self::SeriesInfo>,
     pub images: usize,
     pub series_count: usize,
@@ -50,11 +55,16 @@ pub struct SeriesInfo {
 
 impl Metadata {
     /// Update the study metadata JSON file with study_uid as the key
+    ///
+    /// `calling_ae_title` is the trimmed AE title of the sending association.
+    /// The first title stored for a study is kept. When a different title was
+    /// already stored, that stored title is returned so the caller can log it.
     pub async fn update_study_metadata_json(
         database: &Database,
         out_path: &Path,
         obj: &InMemDicomObject,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+        calling_ae_title: &str,
+    ) -> Result<Option<String>, Box<dyn std::error::Error>> {
         // Extract required tags for study and series info
         let study_uid = DICOMServer::extract_string_tag(obj, tags::STUDY_INSTANCE_UID)?;
         let series_uid = DICOMServer::extract_string_tag(obj, tags::SERIES_INSTANCE_UID)?;
@@ -117,6 +127,7 @@ impl Metadata {
                     study_date: None,
                     study_time: None,
                     tz_offset: None,
+                    calling_ae_title: None,
                     series: HashMap::new(),
                     images: 0,
                     series_count: 0,
@@ -160,14 +171,12 @@ impl Metadata {
         }
         study_info.images = image_count;
 
-        // Create the final JSON object with the studies map
-        let json_obj = json!({
-            "studies": studies_map,
-            "status": "IN-PROGRESS",
-        });
-
         // Get database from app state
         // let database = app_handle.state::<Database>();
+
+        // An empty AE title is not stored, so it cannot claim a study.
+        let incoming_calling_ae_title =
+            Some(calling_ae_title.trim()).filter(|title| !title.is_empty());
 
         // Create or update a study
         let new_study = Study {
@@ -205,6 +214,7 @@ impl Metadata {
             study_date: DICOMServer::extract_string_tag_optional(obj, tags::STUDY_DATE),
             study_time: DICOMServer::extract_string_tag_optional(obj, tags::STUDY_TIME),
             tz_offset: None, // TZ offset isn't directly in standard DICOM tags
+            calling_ae_title: incoming_calling_ae_title.map(str::to_string),
             images: image_count as i64,
             series_count: series_count as i64,
             status: "".to_string(),
@@ -220,13 +230,43 @@ impl Metadata {
         let study = database.create_or_update_study(new_study).await?;
         log_info!("Created/updated study: {}", study.study_uid);
 
+        let conflicting_calling_ae_title = Self::conflicting_calling_ae_title(
+            study.calling_ae_title.as_deref(),
+            incoming_calling_ae_title,
+        );
+
+        // Mirror the title the database kept, so the JSON never disagrees with the row.
+        if let Some(study_info) = studies_map.get_mut(&study_uid) {
+            study_info.calling_ae_title = study.calling_ae_title.clone();
+        }
+
+        // Create the final JSON object with the studies map
+        let json_obj = json!({
+            "studies": studies_map,
+            "status": "IN-PROGRESS",
+        });
+
         // Write the JSON to file
         fs::write(&json_path, serde_json::to_string_pretty(&json_obj)?)
             .map_err(|e| format!("Failed to write study metadata file: {}", e))?;
 
         log_info!("Updated study metadata JSON: {}", json_path.display());
 
-        Ok(())
+        Ok(conflicting_calling_ae_title)
+    }
+
+    /// Returns the stored AE title when it differs from the incoming one.
+    ///
+    /// A study keeps the first title it was stored with. A difference means a
+    /// second modality sent instances for the same study.
+    pub(crate) fn conflicting_calling_ae_title(
+        stored: Option<&str>,
+        incoming: Option<&str>,
+    ) -> Option<String> {
+        match (stored, incoming) {
+            (Some(stored), Some(incoming)) if stored != incoming => Some(stored.to_string()),
+            _ => None,
+        }
     }
     /// Create a new StudyInfo object from a DICOM object
     pub fn create_new_study_info(
@@ -267,6 +307,7 @@ impl Metadata {
             study_date: DICOMServer::extract_string_tag_optional(obj, tags::STUDY_DATE),
             study_time: DICOMServer::extract_string_tag_optional(obj, tags::STUDY_TIME),
             tz_offset: None, // TZ offset isn't directly in standard DICOM tags
+            calling_ae_title: None,
             series: HashMap::new(),
             images: 0,
             series_count: 0,

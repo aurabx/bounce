@@ -687,9 +687,12 @@ Content-Type: application/json
   "mode": "bulk",
   "type": "lift",
   "signature": "asm_abc123def456",
+  "calling_ae_title": "CT01",
   "upload_id": "550e8400-e29b-41d4-a716-446655440000"
 }
 ```
+
+`calling_ae_title` is optional. Bounce sends it when the study's first AE title is 1 to 16 printable ASCII characters with no backslash. Otherwise the key is omitted. Bounce also removes this key from each entry in `studies`, so it appears only at the top level.
 
 **Response** (200 OK):
 ```json

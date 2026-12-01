@@ -42,6 +42,7 @@ mod tests {
             study_date: Some("20240101".to_string()),
             study_time: Some("120000".to_string()),
             tz_offset: Some("+0000".to_string()),
+            calling_ae_title: None,
             images: 10,
             series_count: 2,
             status: "PENDING".to_string(),
@@ -454,6 +455,67 @@ mod tests {
         db.delete_study("1.2.3".to_string()).await.unwrap();
         let result = db.get_study_by_uid("1.2.3").await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_calling_ae_title_column_is_added_and_migration_is_rerunnable() {
+        let (pool, _temp_dir) = setup_test_db().await;
+
+        // Simulate a database created before the column existed.
+        sqlx::query("ALTER TABLE studies DROP COLUMN calling_ae_title")
+            .execute(&pool)
+            .await
+            .expect("Failed to drop column for the upgrade simulation");
+
+        crate::db::migrations::run_migrations(&pool)
+            .await
+            .expect("First migration run should add the column");
+        crate::db::migrations::run_migrations(&pool)
+            .await
+            .expect("Second migration run should do nothing");
+
+        let column_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('studies') WHERE name = 'calling_ae_title'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("Failed to read studies table info");
+        assert_eq!(column_count, 1);
+    }
+
+    #[tokio::test]
+    async fn test_create_or_update_study_keeps_first_calling_ae_title() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = Database::new_for_test(pool).await;
+
+        let mut first = create_test_study("1.2.3.ae");
+        first.calling_ae_title = Some("CT01".to_string());
+        db.create_or_update_study(first).await.unwrap();
+
+        let mut second = create_test_study("1.2.3.ae");
+        second.calling_ae_title = Some("MR02".to_string());
+        let after_conflict = db.create_or_update_study(second).await.unwrap();
+        assert_eq!(after_conflict.calling_ae_title.as_deref(), Some("CT01"));
+
+        let mut without_title = create_test_study("1.2.3.ae");
+        without_title.calling_ae_title = None;
+        let after_none = db.create_or_update_study(without_title).await.unwrap();
+        assert_eq!(after_none.calling_ae_title.as_deref(), Some("CT01"));
+    }
+
+    #[tokio::test]
+    async fn test_create_or_update_study_sets_calling_ae_title_when_first_known_later() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = Database::new_for_test(pool).await;
+
+        db.create_or_update_study(create_test_study("1.2.3.late"))
+            .await
+            .unwrap();
+
+        let mut later = create_test_study("1.2.3.late");
+        later.calling_ae_title = Some("CT01".to_string());
+        let stored = db.create_or_update_study(later).await.unwrap();
+        assert_eq!(stored.calling_ae_title.as_deref(), Some("CT01"));
     }
 
     #[tokio::test]

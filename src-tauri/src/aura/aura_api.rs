@@ -1,15 +1,23 @@
 use crate::aura::api_error::handle_api_response;
 use crate::aura::query_api::{MoveResolveOutcome, QueryApiClient};
+use crate::db::database::Database;
 use crate::query::models::{
     CfindResult, FindStudiesResponse, FindStudyRequest, MoveResolveRequest, PendingEchosResponse,
     PendingJobsResponse, PendingQueriesResponse, ServicesResponse,
 };
-use crate::{load_config, log_info};
+use crate::{load_config, log_debug, log_info};
 use anyhow::Error;
 use reqwest::{Client, Response};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::fs;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
+
+/// Name of the calling AE title field, both at the top level of the upload init
+/// payload and on each study in the metadata JSON.
+const CALLING_AE_TITLE_FIELD: &str = "calling_ae_title";
+
+/// Longest calling AE title Aura accepts. Matches the DICOM AE value length.
+const MAX_CALLING_AE_TITLE_LEN: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct AuraApi {
@@ -70,6 +78,9 @@ impl AuraApi {
 
         let json_content = fs::read_to_string(&json_path)?;
         let json_value: Value = serde_json::from_str::<Value>(&json_content)?;
+        let studies = json_value.get("studies").ok_or_else(|| {
+            anyhow::anyhow!("metadata for study {} has no studies object", study_uid)
+        })?;
 
         // Check for a retrieve marker file. If present, the study was
         // retrieved via C-MOVE and we know the Aura patient_id to include
@@ -95,22 +106,36 @@ impl AuraApi {
             );
         }
 
+        let recorded_calling_ae_title = self
+            .recorded_calling_ae_title(&study_uid, &json_value)
+            .await;
+        match recorded_calling_ae_title.as_deref() {
+            None => {
+                log_debug!(
+                    "upload_init: no calling AE title recorded for study {}",
+                    study_uid
+                );
+            }
+            Some(raw) => {
+                if let Err(reason) = validate_calling_ae_title(raw) {
+                    log_info!(
+                        "upload_init: not sending calling AE title for study {}: {}",
+                        study_uid,
+                        reason
+                    );
+                }
+            }
+        }
+
         let url = format!("{}/api/bounce/upload/init", config.get_api_endpoint());
 
-        let mut payload = json!({
-            "studies" : json_value.get("studies").unwrap(),
-            "mode" : "bulk",
-            "type": "lift",
-            "signature" : signature,
-            "upload_id" : upload_id,
-        });
-
-        if let Some(pid) = &patient_id {
-            payload
-                .as_object_mut()
-                .unwrap()
-                .insert("patient_id".to_string(), Value::String(pid.clone()));
-        }
+        let payload = build_upload_init_payload(
+            studies,
+            &signature,
+            &upload_id,
+            patient_id.as_deref(),
+            recorded_calling_ae_title.as_deref(),
+        );
 
         let response = self
             .client
@@ -123,6 +148,40 @@ impl AuraApi {
             .await?;
 
         Self::handle_response(response).await
+    }
+
+    /// Returns the calling AE title recorded for a study, before validation.
+    ///
+    /// The `studies` row is read first. The metadata JSON is the fallback. Both
+    /// hold the same first-seen title, because the row is written before the JSON.
+    async fn recorded_calling_ae_title(
+        &self,
+        study_uid: &str,
+        json_value: &Value,
+    ) -> Option<String> {
+        let from_row = match self.app_handle.try_state::<Database>() {
+            Some(database) => match database.get_study_by_uid(study_uid).await {
+                Ok(study) => study.calling_ae_title,
+                Err(err) => {
+                    log_debug!(
+                        "upload_init: no studies row for study {}: {}",
+                        study_uid,
+                        err
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+
+        from_row.or_else(|| {
+            json_value
+                .get("studies")
+                .and_then(|studies| studies.get(study_uid))
+                .and_then(|study| study.get(CALLING_AE_TITLE_FIELD))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
     }
 
     pub async fn upload_save(
@@ -313,4 +372,75 @@ impl AuraApi {
     async fn handle_response(response: Response) -> Result<Value, Error> {
         handle_api_response(response).await
     }
+}
+
+/// Checks a recorded calling AE title against the rules Aura applies.
+///
+/// Aura accepts 1 to 16 printable ASCII characters with no backslash, matched
+/// exactly after trimming. Returns the trimmed title, or the reason it cannot be sent.
+pub(crate) fn validate_calling_ae_title(raw: &str) -> Result<&str, &'static str> {
+    let title = raw.trim();
+    if title.is_empty() {
+        return Err("title is empty");
+    }
+    if !title.bytes().all(|byte| (0x20..=0x7E).contains(&byte)) {
+        return Err("title has non-printable or non-ASCII characters");
+    }
+    if title.contains('\\') {
+        return Err("title contains a backslash");
+    }
+    if title.len() > MAX_CALLING_AE_TITLE_LEN {
+        return Err("title is longer than 16 characters");
+    }
+    Ok(title)
+}
+
+/// Builds the body for `POST /api/bounce/upload/init`.
+///
+/// `recorded_calling_ae_title` goes out as the top-level `calling_ae_title` only
+/// when it passes [`validate_calling_ae_title`]. Otherwise the key is left out.
+pub(crate) fn build_upload_init_payload(
+    studies: &Value,
+    signature: &str,
+    upload_id: &str,
+    patient_id: Option<&str>,
+    recorded_calling_ae_title: Option<&str>,
+) -> Value {
+    let mut payload = Map::new();
+    payload.insert(
+        "studies".to_string(),
+        studies_without_nested_calling_ae_title(studies),
+    );
+    payload.insert("mode".to_string(), json!("bulk"));
+    payload.insert("type".to_string(), json!("lift"));
+    payload.insert("signature".to_string(), json!(signature));
+    payload.insert("upload_id".to_string(), json!(upload_id));
+
+    if let Some(patient_id) = patient_id {
+        payload.insert("patient_id".to_string(), json!(patient_id));
+    }
+
+    let sendable_calling_ae_title =
+        recorded_calling_ae_title.and_then(|raw| validate_calling_ae_title(raw).ok());
+    if let Some(title) = sendable_calling_ae_title {
+        payload.insert(CALLING_AE_TITLE_FIELD.to_string(), json!(title));
+    }
+
+    Value::Object(payload)
+}
+
+/// Copies `studies` without the per-study `calling_ae_title` copy.
+///
+/// The title goes at the top level of the payload only. The `studies` map keeps
+/// the shape Aura already accepts.
+fn studies_without_nested_calling_ae_title(studies: &Value) -> Value {
+    let mut studies = studies.clone();
+    if let Some(entries) = studies.as_object_mut() {
+        for study in entries.values_mut() {
+            if let Some(fields) = study.as_object_mut() {
+                fields.remove(CALLING_AE_TITLE_FIELD);
+            }
+        }
+    }
+    studies
 }

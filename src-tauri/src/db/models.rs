@@ -20,6 +20,8 @@ pub struct Study {
     pub study_date: Option<String>,
     pub study_time: Option<String>,
     pub tz_offset: Option<String>,
+    /// AE title of the modality that first sent this study.
+    pub calling_ae_title: Option<String>,
     pub images: i64,
     pub series_count: i64,
     pub status: String,
