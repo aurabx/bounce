@@ -2,9 +2,9 @@
 //!
 //! Aurabox (or a proxy in front of it) can answer a failed request with a
 //! full HTML error page, sometimes with a stack trace. That body must never
-//! reach the UI or the error strings we report back to Aurabox. The full body
-//! goes to the log as a short escaped preview. The error keeps only the
-//! status code and, for 4xx JSON bodies, a short server message.
+//! reach the UI or the error strings we report back to Aurabox. The log gets
+//! only the body length, because logs can be sent off-site. The error keeps
+//! only the status code and, for 4xx JSON bodies, a short server message.
 
 use crate::log_error;
 use reqwest::{Response, StatusCode};
@@ -14,13 +14,6 @@ use std::fmt;
 
 /// Longest server message kept in an [`ApiStatusError`], in characters.
 const MAX_MESSAGE_CHARS: usize = 200;
-
-/// Longest response-body preview written to the log, in characters.
-///
-/// Logs at Info and above are shipped to Better Stack when remote logging is
-/// on, and the app's log level is Info, so there is no local-only level to
-/// put the full body at. The start of an error page holds the useful part.
-const MAX_LOGGED_BODY_CHARS: usize = 1000;
 
 /// Aurabox answered with a non-success HTTP status.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,8 +85,8 @@ impl std::error::Error for ApiParseError {}
 /// Turn an Aurabox HTTP response into JSON, or a typed error.
 ///
 /// Non-success statuses become [`ApiStatusError`]. Bodies that are not JSON
-/// become [`ApiParseError`]. In both cases the body is logged, capped at
-/// [`MAX_LOGGED_BODY_CHARS`], and left out of the error text.
+/// become [`ApiParseError`]. In both cases only the body length is logged,
+/// and the body is left out of the error text.
 pub async fn handle_api_response(response: Response) -> anyhow::Result<Value> {
     let status = response.status();
     let url = loggable_url(response.url());
@@ -104,7 +97,7 @@ pub async fn handle_api_response(response: Response) -> anyhow::Result<Value> {
             "API request to {} failed with status {}. Response body: {}",
             url,
             status,
-            log_preview(&body)
+            withheld_body_summary(&body)
         );
         return Err(ApiStatusError::from_body(status, &body).into());
     }
@@ -114,7 +107,7 @@ pub async fn handle_api_response(response: Response) -> anyhow::Result<Value> {
             "API response from {} was not valid JSON ({}). Response body: {}",
             url,
             e,
-            log_preview(&body)
+            withheld_body_summary(&body)
         );
         ApiParseError {
             detail: e.to_string(),
@@ -206,12 +199,13 @@ pub(crate) fn loggable_url(url: &reqwest::Url) -> String {
     url.to_string()
 }
 
-/// A capped, escaped body for one log line. Escaping newlines stops a
-/// response body from forging extra lines in the local log file.
-pub(crate) fn log_preview(body: &str) -> String {
-    truncate_chars(body, MAX_LOGGED_BODY_CHARS)
-        .escape_debug()
-        .to_string()
+/// Log form of a response body: its length only, never its text.
+///
+/// Logs at Info and above are shipped to Better Stack when remote logging is
+/// on, and the app's log level is Info, so there is no local-only level for
+/// the body. An error body can quote patient data, so none of it is logged.
+pub(crate) fn withheld_body_summary(body: &str) -> String {
+    format!("{} bytes withheld", body.len())
 }
 
 /// Replace control characters (including newlines) with spaces.
@@ -290,11 +284,10 @@ mod tests {
     }
 
     #[test]
-    fn log_preview_escapes_newlines_and_caps_length() {
-        let preview = log_preview("line one\nline two");
-        assert_eq!(preview, "line one\\nline two");
-        let long = log_preview(&"a".repeat(MAX_LOGGED_BODY_CHARS * 2));
-        assert!(long.chars().count() <= MAX_LOGGED_BODY_CHARS + 1);
+    fn withheld_body_summary_gives_length_not_text() {
+        let summary = withheld_body_summary("Patient DOE^JOHN\nline two");
+        assert_eq!(summary, "25 bytes withheld");
+        assert!(!summary.contains("DOE^JOHN"));
     }
 
     #[test]

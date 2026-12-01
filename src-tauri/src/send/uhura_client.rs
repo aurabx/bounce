@@ -10,7 +10,7 @@
 //! is a complete DICOM file (preamble + magic + meta + dataset) so we can
 //! defer to `dicom-rs` for parsing each part.
 
-use crate::aura::api_error::{log_preview, loggable_url};
+use crate::aura::api_error::{loggable_url, withheld_body_summary};
 use crate::{log_error, log_info};
 use dicom::object::{FileDicomObject, InMemDicomObject};
 use std::io::Cursor;
@@ -63,14 +63,14 @@ impl UhuraClient {
         if !response.status().is_success() {
             let status = response.status();
             // The error text is forwarded to Aurabox via `post_send_failed`,
-            // so it carries only the status. The body may hold patient data
-            // and goes to the log as a capped, escaped preview.
+            // so it carries only the status. The body may hold patient data,
+            // so the log gets only its length.
             let body = response.text().await.unwrap_or_default();
             log_error!(
                 "WADO-RS GET {} failed with status {}. Response body: {}",
                 log_url,
                 status,
-                log_preview(&body),
+                withheld_body_summary(&body),
             );
             return Err(anyhow::anyhow!(
                 "WADO-RS GET {} failed: HTTP {}",

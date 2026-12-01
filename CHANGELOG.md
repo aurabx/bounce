@@ -7,10 +7,10 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - The Settings connectivity check now shows one short message when it fails, such as "Access was refused (HTTP 401). Check the API key is correct…". Before, it could show the whole HTML error page returned by the server.
-- Aurabox API errors no longer contain the raw response body. This also fixes the PACS tab, which could show a full HTML error page. A short escaped preview of the body (up to 1,000 characters) is written to the log instead.
+- Aurabox API errors no longer contain the raw response body. This also fixes the PACS tab, which could show a full HTML error page. Only the body length is written to the log, because a body can hold patient data and logs can be sent to remote logging.
 - Log lines for failed Aurabox requests no longer include the URL query string, and newlines in response bodies can no longer forge extra log lines.
 - Logs no longer contain patient names, patient IDs, birth dates or accession numbers. These values were logged during C-FIND queries, C-MOVE retrieves and uploads, and were sent to remote logging when it was on. Logs now show only whether each value was set.
-- A failed WADO-RS fetch from Uhura no longer sends the response body to Aurabox in the send-failure report. The report carries only the HTTP status. A short escaped preview of the body is written to the log instead.
+- A failed WADO-RS fetch from Uhura no longer sends the response body to Aurabox in the send-failure report. The report carries only the HTTP status, and the log records only the body length.
 
 ### Security
 
