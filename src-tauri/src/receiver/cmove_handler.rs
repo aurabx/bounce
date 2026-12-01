@@ -48,8 +48,7 @@ pub async fn handle_cmove(
     presentation_context_id: u8,
     api_client: &QueryApiClient,
 ) -> Result<(), String> {
-    let command_ts =
-        dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN.erased();
+    let command_ts = dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN.erased();
 
     let presentation_context = association
         .presentation_contexts()

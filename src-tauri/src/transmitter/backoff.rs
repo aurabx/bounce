@@ -58,7 +58,7 @@ fn apply_jitter(delay_ms: u64) -> u64 {
         return 0;
     }
     let span = (delay_ms / 10).max(1); // 10% of the delay
-    // Cheap, dependency-free pseudo-randomness seeded from the wall clock.
+                                       // Cheap, dependency-free pseudo-randomness seeded from the wall clock.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos() as u64)

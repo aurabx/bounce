@@ -212,9 +212,7 @@ pub async fn stop(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     log_error!("Receiver task join error on stop: {}", join_err);
                 }
                 Err(_) => {
-                    log_error!(
-                        "Receiver task did not exit within 5s of shutdown signal; aborting"
-                    );
+                    log_error!("Receiver task did not exit within 5s of shutdown signal; aborting");
                     abort_handle.abort();
                 }
             }

@@ -42,7 +42,11 @@ pub async fn execute_send_job(api: &AuraApi, calling_ae: String, job: SendJob) {
     // Phase 1: fetch from Uhura.
     let uhura = UhuraClient::new();
     let mut instances = match uhura
-        .fetch_study(&job.source.wado_base_url, &job.source.study_path, &job.source.jwt)
+        .fetch_study(
+            &job.source.wado_base_url,
+            &job.source.study_path,
+            &job.source.jwt,
+        )
         .await
     {
         Ok(insts) => insts,
@@ -116,11 +120,7 @@ pub async fn execute_send_job(api: &AuraApi, calling_ae: String, job: SendJob) {
                     total,
                 );
                 if let Err(e) = api.post_send_completed(&send_id).await {
-                    log_error!(
-                        "C-STORE send {}: failed to post completion: {}",
-                        send_id,
-                        e,
-                    );
+                    log_error!("C-STORE send {}: failed to post completion: {}", send_id, e,);
                 }
             } else {
                 let summary = summarise_failures(&report);
@@ -131,11 +131,7 @@ pub async fn execute_send_job(api: &AuraApi, calling_ae: String, job: SendJob) {
                     total,
                 );
                 if let Err(e) = api.post_send_failed(&send_id, summary).await {
-                    log_error!(
-                        "C-STORE send {}: failed to post failure: {}",
-                        send_id,
-                        e,
-                    );
+                    log_error!("C-STORE send {}: failed to post failure: {}", send_id, e,);
                 }
             }
         }

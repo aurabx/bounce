@@ -66,7 +66,11 @@ async fn run_retry_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) 
 /// One scan cycle: fetch due study UIDs and spawn a bounded upload attempt for
 /// each one that is not already in flight.
 async fn dispatch_due(transmission: &Transmission, in_flight: &Arc<Mutex<HashSet<String>>>) {
-    let due = match transmission.database().find_due_for_retry(RETRY_BATCH_LIMIT).await {
+    let due = match transmission
+        .database()
+        .find_due_for_retry(RETRY_BATCH_LIMIT)
+        .await
+    {
         Ok(uids) => uids,
         Err(e) => {
             crate::log_error!("Retry scheduler: failed to query due studies: {}", e);

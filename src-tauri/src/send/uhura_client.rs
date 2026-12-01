@@ -50,10 +50,7 @@ impl UhuraClient {
         let response = self
             .client
             .get(&url)
-            .header(
-                "Accept",
-                "multipart/related; type=\"application/dicom\"",
-            )
+            .header("Accept", "multipart/related; type=\"application/dicom\"")
             .header("Authorization", format!("Bearer {}", jwt))
             .send()
             .await?;
@@ -87,13 +84,21 @@ impl UhuraClient {
 
         let parts = split_multipart_parts(&body, &boundary)?;
 
-        log_info!("WADO-RS: received {} multipart parts from {}", parts.len(), url);
+        log_info!(
+            "WADO-RS: received {} multipart parts from {}",
+            parts.len(),
+            url
+        );
 
         let mut instances = Vec::with_capacity(parts.len());
         for (idx, part) in parts.into_iter().enumerate() {
             let cursor = Cursor::new(part);
             let obj = FileDicomObject::<InMemDicomObject>::from_reader(cursor).map_err(|e| {
-                anyhow::anyhow!("Failed to parse DICOM part {} from WADO-RS response: {}", idx, e)
+                anyhow::anyhow!(
+                    "Failed to parse DICOM part {} from WADO-RS response: {}",
+                    idx,
+                    e
+                )
             })?;
             instances.push(obj);
         }
@@ -139,10 +144,7 @@ pub(crate) fn extract_boundary(content_type: &str) -> Option<String> {
 /// Per RFC 2046, boundaries appear at the start of a line. The trailing CRLF
 /// before each boundary is part of the boundary delimiter, not the part body
 /// — we trim it so the returned slice is a valid DICOM file blob.
-pub(crate) fn split_multipart_parts(
-    body: &[u8],
-    boundary: &str,
-) -> anyhow::Result<Vec<Vec<u8>>> {
+pub(crate) fn split_multipart_parts(body: &[u8], boundary: &str) -> anyhow::Result<Vec<Vec<u8>>> {
     let dash_boundary = format!("--{}", boundary);
     let dash_boundary_bytes = dash_boundary.as_bytes();
 

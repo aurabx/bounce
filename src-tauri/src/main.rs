@@ -327,7 +327,11 @@ async fn bulk_delete_studies(app: AppHandle, study_uids: Vec<String>) -> Result<
     let database = app.state::<Database>();
     for uid in study_uids {
         if let Err(e) = transmission.delete_study(uid.clone()).await {
-            log_error!("bulk_delete_studies: delete_study failed for {}: {}", uid, e);
+            log_error!(
+                "bulk_delete_studies: delete_study failed for {}: {}",
+                uid,
+                e
+            );
         }
         if let Err(e) = transmission.delete_local_study_meta(uid.clone()).await {
             log_error!(
@@ -350,10 +354,7 @@ async fn bulk_delete_studies(app: AppHandle, study_uids: Vec<String>) -> Result<
 #[tauri::command]
 async fn delete_all_studies(app: AppHandle) -> Result<(), String> {
     let database = app.state::<Database>();
-    let count = database
-        .clear_studies()
-        .await
-        .map_err(|e| e.to_string())?;
+    let count = database.clear_studies().await.map_err(|e| e.to_string())?;
 
     let transmission = Transmission::new(app);
     transmission
@@ -452,7 +453,12 @@ async fn echo_pacs_service(app: AppHandle, service_id: String) -> Result<EchoRes
     let service = services
         .into_iter()
         .find(|s| s.id == service_id)
-        .ok_or_else(|| format!("PACS service {} not in cache; refresh and try again", service_id))?;
+        .ok_or_else(|| {
+            format!(
+                "PACS service {} not in cache; refresh and try again",
+                service_id
+            )
+        })?;
 
     let config = load_config(app);
     let pacs: PacsService = service.into();
@@ -598,8 +604,9 @@ fn main() {
                         let transmission =
                             app_handle_clone.state::<AppState>().transmission.clone();
 
-                        if let Err(e) =
-                            transmission.schedule_study_push(study_uid.to_string()).await
+                        if let Err(e) = transmission
+                            .schedule_study_push(study_uid.to_string())
+                            .await
                         {
                             log_error!("Failed to schedule study push: {}", e);
                         }
@@ -629,9 +636,7 @@ fn main() {
                 let api = AuraApi::new(pacs_refresh_handle.clone());
                 match api.fetch_services().await {
                     Ok(resp) => {
-                        if let Err(e) =
-                            save_cached_services(&pacs_refresh_handle, &resp.services)
-                        {
+                        if let Err(e) = save_cached_services(&pacs_refresh_handle, &resp.services) {
                             log_error!("Startup PACS cache refresh: save failed: {}", e);
                         } else {
                             log_info!(
@@ -755,9 +760,10 @@ fn main() {
                     guard.mark_exiting();
                 }
                 let handle = app_handle.clone();
-                let shutdown_result = tauri::async_runtime::block_on(async move {
-                    receiver::server::stop(handle).await
-                });
+                let shutdown_result =
+                    tauri::async_runtime::block_on(
+                        async move { receiver::server::stop(handle).await },
+                    );
                 if let Err(e) = shutdown_result {
                     log_error!("Receiver shutdown on exit failed: {}", e);
                 }

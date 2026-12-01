@@ -365,8 +365,7 @@ mod tests {
                     };
 
                     let command_ts =
-                        dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN
-                            .erased();
+                        dicom_transfer_syntax_registry::entries::IMPLICIT_VR_LITTLE_ENDIAN.erased();
 
                     let mut got_command = false;
                     let mut got_data = false;
@@ -422,11 +421,7 @@ mod tests {
                                 VR::US,
                                 dicom_value!(U16, [0x0101u16]),
                             ),
-                            DataElement::new(
-                                tags::STATUS,
-                                VR::US,
-                                dicom_value!(U16, [0x0000u16]),
-                            ),
+                            DataElement::new(tags::STATUS, VR::US, dicom_value!(U16, [0x0000u16])),
                         ]);
 
                         let mut bytes = Vec::new();
