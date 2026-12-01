@@ -215,9 +215,11 @@ listeners — a Bounce instance is a single SCP. Multiple upstream
 modalities/PACS may *connect to* this one listener concurrently, but Bounce
 itself exposes one endpoint to the network.
 
-Calling AE titles are **not** allow-listed in config; the SCP accepts
-associations from any caller that can reach the socket. Access control is
-delegated to the network layer (firewall, VPN, on-prem segmentation).
+Calling AE titles are allow-listed against the PACS list cached from Aurabox.
+The SCP rejects an association whose calling AE title is not in that list. The
+list is not stored in config. When `permissive_mode` is on, the SCP accepts any
+caller that can reach the socket. Network controls (firewall, VPN, on-prem
+segmentation) remain a second layer.
 
 ### Outbound: many endpoints, all supplied by Aurabox
 
@@ -263,9 +265,11 @@ is implemented three times — same wire-level shape, different job context.
 #### Implications
 
 - **No "remote PACS" entries exist in Bounce's settings.** Operators add,
-  remove, or rename PACS in Aurabox; Bounce picks them up automatically on the
-  next poll cycle. This keeps the on-prem deployment thin and means PACS
-  topology can be changed without touching the desktop client.
+  remove, or rename PACS in Aurabox; Bounce picks them up on its next refresh
+  of the list. Refreshes run at startup, about every 60 seconds while the
+  receiver runs, after a rejected caller (at most once every 10 seconds), and
+  from the PACS tab's Refresh button. This keeps the on-prem deployment thin
+  and means PACS topology can be changed without touching the desktop client.
 - **Calling AE title for outbound associations.** When Bounce initiates an
   outbound association (C-FIND, C-MOVE, C-STORE SCU), it uses its own
   `ae_title` from local config as the *calling* AE — the same value it
@@ -275,9 +279,10 @@ is implemented three times — same wire-level shape, different job context.
   scoped API key). A compromised Aurabox tenancy could redirect Bounce to an
   arbitrary host; this is an accepted trust boundary for v1.
 - **No local fallback.** If Aurabox is unreachable, Bounce cannot perform any
-  outbound DIMSE operation, because it has no cached or operator-supplied
-  PACS list. This is intentional: a single source of truth eliminates drift
-  between cloud and on-prem service catalogs.
+  outbound DIMSE operation, because it cannot fetch jobs and has no
+  operator-supplied PACS list. The last list fetched from Aurabox stays cached
+  for the PACS tab and the SCP allow-list. This is intentional: a single source
+  of truth eliminates drift between cloud and on-prem service catalogs.
 
 ### What this means for changes
 
@@ -287,9 +292,10 @@ is implemented three times — same wire-level shape, different job context.
   tenancies): this would require extending `Config` from a single record to a
   collection and updating `receiver/dicom_server.rs` to bind multiple sockets.
   Currently out of scope.
-- Local PACS allow-listing on the SCP: not currently supported; would need to
-  be added to `Config` and enforced in `receiver/server.rs` at association
-  acceptance.
+- Changing SCP caller allow-listing: the allow-list is the cached Aurabox PACS
+  list, enforced by `CallerPolicy` in `receiver/dicom_server.rs` at association
+  acceptance. Do not add a second AE list to `Config`. Change the list in
+  Aurabox instead.
 
 ---
 
@@ -405,15 +411,16 @@ consequences:
   unreachable. Backlogged studies upload when connectivity returns.
 - **Outbound DIMSE requires Aurabox.** C-FIND, C-MOVE, and C-STORE SCU jobs
   all originate from the polled jobs feed. Bounce holds no offline cache of
-  jobs or the services catalog, so a partition stops outbound work entirely.
+  jobs. It keeps the last services catalog it fetched, for the PACS tab and the
+  SCP allow-list. A partition stops outbound work entirely.
 - **Uploads require Aurabox.** Without a fresh `upload_config()` response
   Bounce cannot start a TUS upload; partial/in-flight uploads continue
   against the existing TUS endpoint and resume per the TUS protocol when
   reconnected.
 - **Trust transitivity.** A compromised Aurabox tenancy could redirect
   Bounce to dial arbitrary `host`/`port`/`AE` values via the jobs feed. This
-  is an accepted v1 trust boundary; mitigations (signed job payloads, local
-  PACS allow-list) are out of scope.
+  is an accepted v1 trust boundary; mitigations (signed job payloads, a local
+  allow-list of outbound targets) are out of scope.
 
 ---
 

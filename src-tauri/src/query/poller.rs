@@ -17,7 +17,7 @@ use crate::query::cmove::execute_cmove;
 use crate::query::models::{EchoJob, Job, PacsQueryRequest, RetrieveJob, SendJob};
 use crate::send::worker::execute_send_job;
 use crate::store::config::Config;
-use crate::store::pacs_refresh::refresh_from_aurabox;
+use crate::store::pacs_refresh::{api_key_configured, refresh_if_idle};
 use crate::{load_config, log_error, log_info, log_warn};
 use std::sync::Arc;
 use std::time::Duration;
@@ -64,8 +64,12 @@ pub fn start_poller(app: AppHandle, shutdown_rx: oneshot::Receiver<()>) {
 async fn run_poll_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) {
     let api = AuraApi::new(app.clone());
     let send_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_SENDS));
-    // `None` until the first attempt, so the first poll tick refreshes.
-    let mut last_pacs_refresh: Option<tokio::time::Instant> = None;
+
+    // The PACS refresh runs on its own clock, so a long C-MOVE inside
+    // `poll_and_execute` cannot delay it. Dropping `_refresh_stop` when this
+    // function returns closes the channel, which stops the refresh task.
+    let (_refresh_stop, refresh_stop_rx) = oneshot::channel::<()>();
+    tauri::async_runtime::spawn(run_pacs_refresh_loop(app.clone(), refresh_stop_rx));
 
     loop {
         tokio::select! {
@@ -74,37 +78,40 @@ async fn run_poll_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) {
                 break;
             }
             _ = tokio::time::sleep(POLL_INTERVAL) => {
-                maybe_spawn_pacs_refresh(&app, &mut last_pacs_refresh);
                 poll_and_execute(&app, &api, &send_semaphore).await;
             }
         }
     }
 }
 
-/// Start a background PACS services refresh when the last attempt is older
-/// than [`PACS_REFRESH_INTERVAL`]. Skipped while no API key is set.
+/// Refresh the PACS services list every [`PACS_REFRESH_INTERVAL`] until
+/// `stop_rx` closes.
 ///
-/// The refresh is spawned rather than awaited, so a slow or failing Aurabox
-/// request never delays job polling. The attempt time is recorded only when a
-/// refresh starts, so a missing key does not postpone the first refresh once
-/// the key is entered.
-fn maybe_spawn_pacs_refresh(app: &AppHandle, last_attempt: &mut Option<tokio::time::Instant>) {
-    if last_attempt.is_some_and(|previous| previous.elapsed() < PACS_REFRESH_INTERVAL) {
-        return;
-    }
+/// The first tick fires at once. A slow refresh skips the ticks it misses, so
+/// it does not run back-to-back refreshes to catch up. The stop signal is seen
+/// between refreshes, so shutdown can wait for one in-flight refresh, which
+/// ends within [`crate::store::pacs_refresh::PACS_FETCH_TIMEOUT`].
+async fn run_pacs_refresh_loop(app: AppHandle, mut stop_rx: oneshot::Receiver<()>) {
+    let mut ticker = tokio::time::interval(PACS_REFRESH_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    if load_config(app.clone()).api_key.trim().is_empty() {
-        return;
-    }
-
-    *last_attempt = Some(tokio::time::Instant::now());
-
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(e) = refresh_from_aurabox(&app).await {
-            log_warn!("Query poller: periodic PACS services refresh failed: {}", e);
+    loop {
+        tokio::select! {
+            _ = &mut stop_rx => break,
+            _ = ticker.tick() => refresh_periodically(&app).await,
         }
-    });
+    }
+}
+
+/// Run one periodic refresh. Does nothing when no API key is set.
+async fn refresh_periodically(app: &AppHandle) {
+    if !api_key_configured(&load_config(app.clone()).api_key) {
+        return;
+    }
+
+    if let Err(e) = refresh_if_idle(app).await {
+        log_warn!("Query poller: periodic PACS services refresh failed: {}", e);
+    }
 }
 
 /// Single poll cycle: fetch pending queries and jobs, execute each.

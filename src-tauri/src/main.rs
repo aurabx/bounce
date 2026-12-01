@@ -23,7 +23,8 @@ use crate::query::models::{CfindResult, DicomService, PacsService, QueryFilters}
 use crate::receiver::server::init_server_state;
 use crate::store::pacs_cache::load_cached_services;
 use crate::store::pacs_refresh::{
-    refresh_from_aurabox, RefreshThrottle, REJECTED_CALLER_REFRESH_INTERVAL,
+    api_key_configured, refresh_if_idle, refresh_waiting, PacsRefreshGate, RefreshThrottle,
+    REJECTED_CALLER_REFRESH_INTERVAL,
 };
 use crate::transmitter::transmission::{QueueUpload, Transmission};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -428,7 +429,7 @@ fn list_pacs_services(app: AppHandle) -> Result<Vec<DicomService>, String> {
 /// so a transient failure does not blank the UI.
 #[tauri::command]
 async fn refresh_pacs_services(app: AppHandle) -> Result<Vec<DicomService>, String> {
-    refresh_from_aurabox(&app).await
+    refresh_waiting(&app).await
 }
 
 /// Result of a single C-ECHO attempt against a configured PACS.
@@ -594,6 +595,9 @@ fn main() {
                 REJECTED_CALLER_REFRESH_INTERVAL,
             )));
 
+            // Serialises PACS refreshes so an older response cannot overwrite a newer one.
+            app.manage(PacsRefreshGate::new());
+
             let app_handle = app.handle().clone();
 
             app.listen("queue-study", move |event| {
@@ -637,11 +641,11 @@ fn main() {
             let pacs_refresh_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let cfg = Config::load(pacs_refresh_handle.clone());
-                if cfg.api_key.trim().is_empty() {
+                if !api_key_configured(&cfg.api_key) {
                     return;
                 }
 
-                if let Err(e) = refresh_from_aurabox(&pacs_refresh_handle).await {
+                if let Err(e) = refresh_if_idle(&pacs_refresh_handle).await {
                     log_error!("Startup PACS cache refresh failed: {}", e);
                 }
             });

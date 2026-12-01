@@ -557,13 +557,15 @@ const unlisten = await listen<UploadProgress>('upload-progress', (event) => {
 
 **Payload**: `DicomService[]` (the full refreshed list, which replaces the previous one)
 
-Emitted after the cached PACS services list is refreshed from Aurabox successfully. A failed refresh emits nothing and leaves the cache unchanged.
+Emitted after a successful fetch from Aurabox updates the cached PACS services list. A failed fetch emits nothing and leaves the cache unchanged. If the save to disk fails after a successful fetch, the in-memory list is still updated and the event is still emitted. The refresh then returns the save error.
 
 Refreshes start from these triggers:
 - Startup, when an API key is set.
-- Every 60 seconds while the receiver is running, when an API key is set.
+- About every 60 seconds while the receiver is running, when an API key is set.
 - A rejected inbound association from an AE title that is not in the cached list. These refreshes are throttled to one attempt every 10 seconds.
 - The Refresh button on the PACS tab (`refresh_pacs_services`).
+
+Refreshes do not overlap. A background refresh (startup, periodic, or rejected caller) is skipped while another refresh is running. The Refresh button waits for the running refresh and then fetches again. Each Aurabox fetch times out after 30 seconds.
 
 **Listen Example**:
 ```typescript

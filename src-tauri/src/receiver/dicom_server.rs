@@ -4,7 +4,7 @@ use crate::dimse;
 use crate::receiver::cfind_handler;
 use crate::receiver::cmove_handler;
 use crate::receiver::metadata::Metadata;
-use crate::store::pacs_refresh::{refresh_from_aurabox, RefreshThrottle};
+use crate::store::pacs_refresh::{api_key_configured, refresh_if_idle, RefreshThrottle};
 use crate::transmitter::transmission::QueueUpload;
 use crate::{load_config, log_error, log_info, log_warn, receiver, store};
 use dicom::core::{DataElement, Tag, VR};
@@ -46,66 +46,58 @@ pub struct DICOMServer {
 /// protocol path without a `tauri::AppHandle` available to read the PACS
 /// cache from.
 ///
-/// When `on_reject` is set, a rejected caller also starts a throttled refresh
-/// of the PACS list (see [`RejectRefresh`]).
-#[derive(Debug, Clone)]
+/// When `on_reject` is set, it runs with the trimmed calling AE title on every
+/// rejection. `run_store_sync` uses it to start a throttled PACS refresh.
+#[derive(Clone)]
 enum CallerPolicy {
     AcceptAny,
     AcceptRegistered {
         allowed: Vec<String>,
-        on_reject: Option<RejectRefresh>,
+        on_reject: Option<RejectHook>,
     },
 }
 
-/// Starts a throttled background refresh of the PACS list when a caller is
-/// rejected. A modality added in Aurabox after startup is then accepted on its
-/// next attempt.
-///
-/// The rejected association still fails. The refresh only updates the cache,
-/// and the modality's retry is the attempt that succeeds.
-#[derive(Debug, Clone)]
-struct RejectRefresh {
-    app: AppHandle,
-    throttle: Arc<RefreshThrottle>,
+/// Hook run with the trimmed calling AE title when a caller is rejected.
+type RejectHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+impl std::fmt::Debug for CallerPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallerPolicy::AcceptAny => f.write_str("AcceptAny"),
+            CallerPolicy::AcceptRegistered { allowed, on_reject } => f
+                .debug_struct("AcceptRegistered")
+                .field("allowed", allowed)
+                .field("on_reject", &on_reject.as_ref().map(|_| "<hook>"))
+                .finish(),
+        }
+    }
 }
 
-impl RejectRefresh {
-    /// Spawns a refresh unless the throttle admitted one recently. The spawn
-    /// keeps the Aurabox request off the association path, because
-    /// `check_access` is synchronous.
-    fn trigger(&self, calling_ae_title: &str) {
-        if !self.throttle.try_acquire(Instant::now()) {
-            return;
-        }
-
-        let app = self.app.clone();
-        let calling = calling_ae_title.to_string();
-        tauri::async_runtime::spawn(async move {
-            // Without an API key the request cannot succeed. The startup and
-            // periodic refreshes apply the same check.
-            if Config::load(app.clone()).api_key.trim().is_empty() {
-                return;
-            }
-
-            // The log macros expand to a statement, so each arm needs a block.
-            match refresh_from_aurabox(&app).await {
-                Ok(services) => {
-                    log_info!(
-                        "PACS list refreshed after rejected caller {:?}: {} services",
-                        calling,
-                        services.len()
-                    );
-                }
-                Err(e) => {
-                    log_error!(
-                        "PACS list refresh after rejected caller {:?} failed: {}",
-                        calling,
-                        e
-                    );
-                }
-            }
-        });
+/// Start a throttled background PACS refresh after a rejected caller.
+///
+/// The API key check runs before the throttle, so a rejection while no key is
+/// set does not use up the refresh window. The rejected association still
+/// fails. The refresh only updates the cache, and the modality's retry is the
+/// attempt that succeeds.
+fn refresh_after_rejection(app: &AppHandle, throttle: &RefreshThrottle, calling_ae_title: &str) {
+    if !api_key_configured(&load_config(app.clone()).api_key) {
+        return;
     }
+    if !throttle.try_acquire(Instant::now()) {
+        return;
+    }
+
+    let app = app.clone();
+    let calling = calling_ae_title.to_string();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = refresh_if_idle(&app).await {
+            log_warn!(
+                "PACS list refresh after rejected caller {:?} failed: {}",
+                calling,
+                e
+            );
+        }
+    });
 }
 
 impl AccessControl for CallerPolicy {
@@ -135,8 +127,8 @@ impl AccessControl for CallerPolicy {
                             calling
                         );
                     }
-                    if let Some(refresh) = on_reject {
-                        refresh.trigger(calling);
+                    if let Some(hook) = on_reject {
+                        hook(calling);
                     }
                     Err(AssociationRJServiceUserReason::CallingAETitleNotRecognized)
                 }
@@ -273,16 +265,19 @@ impl DICOMServer {
         let permissive_mode = self.config.permissive_mode == "yes";
         let caller_policy = match &self.app_handle {
             Some(_) if permissive_mode => CallerPolicy::AcceptAny,
-            Some(app) => CallerPolicy::AcceptRegistered {
-                allowed: store::pacs_cache::load_cached_services(app)
-                    .into_iter()
-                    .map(|svc| svc.ae_title)
-                    .collect(),
-                on_reject: Some(RejectRefresh {
-                    app: app.clone(),
-                    throttle: self.refresh_throttle.clone(),
-                }),
-            },
+            Some(app) => {
+                let refresh_app = app.clone();
+                let refresh_throttle = self.refresh_throttle.clone();
+                CallerPolicy::AcceptRegistered {
+                    allowed: store::pacs_cache::load_cached_services(app)
+                        .into_iter()
+                        .map(|svc| svc.ae_title)
+                        .collect(),
+                    on_reject: Some(Arc::new(move |calling_ae_title: &str| {
+                        refresh_after_rejection(&refresh_app, &refresh_throttle, calling_ae_title);
+                    })),
+                }
+            }
             None => CallerPolicy::AcceptAny,
         };
 
@@ -998,9 +993,10 @@ impl DICOMServer {
 
 #[cfg(test)]
 mod caller_policy_tests {
-    use super::CallerPolicy;
+    use super::{CallerPolicy, RejectHook};
     use dicom_ul::association::server::AccessControl;
     use dicom_ul::pdu::AssociationRJServiceUserReason;
+    use std::sync::{Arc, Mutex};
 
     fn check(policy: &CallerPolicy, calling: &str) -> Result<(), AssociationRJServiceUserReason> {
         policy.check_access("BOUNCE", calling, "BOUNCE", None)
@@ -1068,6 +1064,58 @@ mod caller_policy_tests {
             on_reject: None,
         };
         assert!(check(&policy, "modality1").is_err());
+    }
+
+    /// Builds a policy whose rejection hook records each AE title it receives.
+    fn policy_with_recorder(allowed: Vec<String>) -> (CallerPolicy, Arc<Mutex<Vec<String>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&calls);
+        let hook: RejectHook = Arc::new(move |calling: &str| {
+            sink.lock()
+                .expect("reject recorder lock")
+                .push(calling.to_string());
+        });
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed,
+            on_reject: Some(hook),
+        };
+        (policy, calls)
+    }
+
+    #[test]
+    fn rejection_hook_fires_once_per_rejection_with_the_trimmed_title() {
+        let (policy, calls) = policy_with_recorder(vec!["MODALITY1".to_string()]);
+
+        assert!(check(&policy, "  ROGUE  ").is_err());
+        assert_eq!(
+            *calls.lock().expect("reject recorder lock"),
+            vec!["ROGUE".to_string()]
+        );
+
+        assert!(check(&policy, "ROGUE").is_err());
+        assert_eq!(calls.lock().expect("reject recorder lock").len(), 2);
+    }
+
+    #[test]
+    fn rejection_hook_fires_when_no_pacs_is_cached() {
+        // An empty list is the state after a failed startup refresh, or before
+        // any PACS has been configured. The hook must still fire there, because
+        // a refresh is what recovers the list.
+        let (policy, calls) = policy_with_recorder(Vec::new());
+
+        assert!(check(&policy, "MODALITY1").is_err());
+        assert_eq!(
+            *calls.lock().expect("reject recorder lock"),
+            vec!["MODALITY1".to_string()]
+        );
+    }
+
+    #[test]
+    fn admitted_caller_does_not_fire_the_rejection_hook() {
+        let (policy, calls) = policy_with_recorder(vec!["MODALITY1".to_string()]);
+
+        assert!(check(&policy, "MODALITY1").is_ok());
+        assert!(calls.lock().expect("reject recorder lock").is_empty());
     }
 }
 
