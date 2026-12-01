@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Settings connectivity check now shows one short message when it fails, such as "Aurabox rejected the API key". Before, it could show the whole HTML error page returned by the server.
+- Aurabox API errors no longer contain the raw response body. The body is written to the log instead, capped at 4,000 characters.
+
 ## [1.9.5] - 2026-12-01
 
 ### Internal

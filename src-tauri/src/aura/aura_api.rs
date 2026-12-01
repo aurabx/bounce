@@ -1,3 +1,4 @@
+use crate::aura::api_error::handle_api_response;
 use crate::aura::query_api::{MoveResolveOutcome, QueryApiClient};
 use crate::query::models::{
     CfindResult, FindStudiesResponse, FindStudyRequest, MoveResolveRequest, PendingEchosResponse,
@@ -312,38 +313,6 @@ impl AuraApi {
     }
 
     async fn handle_response(response: Response) -> Result<Value, Error> {
-        // Check HTTP status code first
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await?;
-
-            // Try to parse error as JSON if possible
-            let error_detail = match serde_json::from_str::<Value>(&body) {
-                Ok(json_error) => json_error,
-                Err(_) => json!({"raw_error": body}),
-            };
-
-            println!(
-                "API request failed with status {}: {:?}",
-                status, error_detail
-            );
-
-            return Err(anyhow::anyhow!(
-                "API request failed with status {}: {:?}",
-                status,
-                error_detail
-            ));
-        }
-
-        let body = response.text().await?;
-        let result: Value = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse API response: {}. Raw response: {}",
-                e,
-                body
-            )
-        })?;
-
-        Ok(result)
+        handle_api_response(response).await
     }
 }

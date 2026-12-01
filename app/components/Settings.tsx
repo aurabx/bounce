@@ -295,7 +295,7 @@ export default function Settings() {
             </Alert>}
             {verifyError && <Alert variant="destructive">
                 <AlertTitle>Connectivity check failed</AlertTitle>
-                <AlertDescription>
+                <AlertDescription className="break-words">
                     Settings were saved, but Bounce could not reach Aurabox with the configured API key. {verifyError}
                 </AlertDescription>
             </Alert>}

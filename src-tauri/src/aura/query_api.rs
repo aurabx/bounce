@@ -7,6 +7,7 @@
 //! The main [`super::aura_api::AuraApi`] delegates to this client, resolving
 //! the `base_url` and `api_key` from the Tauri config store.
 
+use crate::aura::api_error::handle_api_response;
 use crate::log_info;
 use crate::query::models::{
     CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, MoveResolveRequest,
@@ -541,31 +542,6 @@ impl QueryApiClient {
     }
 
     async fn handle_response(response: reqwest::Response) -> anyhow::Result<Value> {
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await?;
-
-            let error_detail = match serde_json::from_str::<Value>(&body) {
-                Ok(json_error) => json_error,
-                Err(_) => serde_json::json!({"raw_error": body}),
-            };
-
-            return Err(anyhow::anyhow!(
-                "API request failed with status {}: {:?}",
-                status,
-                error_detail
-            ));
-        }
-
-        let body = response.text().await?;
-        let result: Value = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse API response: {}. Raw response: {}",
-                e,
-                body
-            )
-        })?;
-
-        Ok(result)
+        handle_api_response(response).await
     }
 }

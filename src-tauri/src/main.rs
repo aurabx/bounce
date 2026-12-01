@@ -9,6 +9,7 @@ mod send;
 mod store;
 mod transmitter;
 
+use crate::aura::api_error::connectivity_user_message;
 use crate::aura::aura_api::AuraApi;
 use crate::db::database::Database;
 use crate::db::models::DashboardStats;
@@ -98,7 +99,14 @@ async fn verify_connectivity(app: AppHandle) -> Result<String, String> {
         .upload_config()
         .await
         .map(|_| endpoint)
-        .map_err(|e| format!("Could not reach {}: {}", config.get_api_endpoint(), e))
+        .map_err(|e| {
+            log_error!(
+                "Connectivity check against {} failed: {:#}",
+                config.get_api_endpoint(),
+                e
+            );
+            connectivity_user_message(&e, &config.get_api_endpoint())
+        })
 }
 
 #[tauri::command]
