@@ -17,7 +17,8 @@ use crate::query::cmove::execute_cmove;
 use crate::query::models::{EchoJob, Job, PacsQueryRequest, RetrieveJob, SendJob};
 use crate::send::worker::execute_send_job;
 use crate::store::config::Config;
-use crate::{load_config, log_error, log_info};
+use crate::store::pacs_refresh::refresh_from_aurabox;
+use crate::{load_config, log_error, log_info, log_warn};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::AppHandle;
@@ -25,6 +26,11 @@ use tokio::sync::{oneshot, Semaphore};
 
 /// Default interval between polls when no queries are active.
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How often the PACS services list is refreshed from Aurabox while the
+/// poller runs. Keeps modalities added in Aurabox accepted without a manual
+/// Refresh.
+const PACS_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Maximum number of outbound C-STORE sends that may run concurrently for a
 /// single Bounce gateway. Caps association count against any individual
@@ -58,6 +64,8 @@ pub fn start_poller(app: AppHandle, shutdown_rx: oneshot::Receiver<()>) {
 async fn run_poll_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) {
     let api = AuraApi::new(app.clone());
     let send_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_SENDS));
+    // `None` until the first attempt, so the first poll tick refreshes.
+    let mut last_pacs_refresh: Option<tokio::time::Instant> = None;
 
     loop {
         tokio::select! {
@@ -66,10 +74,37 @@ async fn run_poll_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) {
                 break;
             }
             _ = tokio::time::sleep(POLL_INTERVAL) => {
+                maybe_spawn_pacs_refresh(&app, &mut last_pacs_refresh);
                 poll_and_execute(&app, &api, &send_semaphore).await;
             }
         }
     }
+}
+
+/// Start a background PACS services refresh when the last attempt is older
+/// than [`PACS_REFRESH_INTERVAL`]. Skipped while no API key is set.
+///
+/// The refresh is spawned rather than awaited, so a slow or failing Aurabox
+/// request never delays job polling. The attempt time is recorded only when a
+/// refresh starts, so a missing key does not postpone the first refresh once
+/// the key is entered.
+fn maybe_spawn_pacs_refresh(app: &AppHandle, last_attempt: &mut Option<tokio::time::Instant>) {
+    if last_attempt.is_some_and(|previous| previous.elapsed() < PACS_REFRESH_INTERVAL) {
+        return;
+    }
+
+    if load_config(app.clone()).api_key.trim().is_empty() {
+        return;
+    }
+
+    *last_attempt = Some(tokio::time::Instant::now());
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = refresh_from_aurabox(&app).await {
+            log_warn!("Query poller: periodic PACS services refresh failed: {}", e);
+        }
+    });
 }
 
 /// Single poll cycle: fetch pending queries and jobs, execute each.

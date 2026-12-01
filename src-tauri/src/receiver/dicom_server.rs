@@ -4,6 +4,7 @@ use crate::dimse;
 use crate::receiver::cfind_handler;
 use crate::receiver::cmove_handler;
 use crate::receiver::metadata::Metadata;
+use crate::store::pacs_refresh::{refresh_from_aurabox, RefreshThrottle};
 use crate::transmitter::transmission::QueueUpload;
 use crate::{load_config, log_error, log_info, log_warn, receiver, store};
 use dicom::core::{DataElement, Tag, VR};
@@ -21,6 +22,7 @@ use std::fs;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 use store::config::Config;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -29,21 +31,81 @@ pub struct DICOMServer {
     config: Arc<Config>,
     app_handle: Option<AppHandle>,
     database: Database,
+    /// Shared with every receiver run, so the rejection refresh window is
+    /// process-wide rather than reset on each restart.
+    refresh_throttle: Arc<RefreshThrottle>,
 }
 
 /// Policy controlling which remote application entities are allowed to open
 /// an association with this Bounce instance.
 ///
-/// `AcceptRegistered(list)` accepts only callers whose AE title appears in the
+/// `AcceptRegistered` accepts only callers whose AE title appears in the
 /// configured PACS list. An empty list rejects every caller — that is how
 /// Bounce refuses unregistered connections when no PACS has been configured
 /// (AURA-2296). `AcceptAny` exists for the unit tests, which exercise the
 /// protocol path without a `tauri::AppHandle` available to read the PACS
 /// cache from.
+///
+/// When `on_reject` is set, a rejected caller also starts a throttled refresh
+/// of the PACS list (see [`RejectRefresh`]).
 #[derive(Debug, Clone)]
 enum CallerPolicy {
     AcceptAny,
-    AcceptRegistered(Vec<String>),
+    AcceptRegistered {
+        allowed: Vec<String>,
+        on_reject: Option<RejectRefresh>,
+    },
+}
+
+/// Starts a throttled background refresh of the PACS list when a caller is
+/// rejected. A modality added in Aurabox after startup is then accepted on its
+/// next attempt.
+///
+/// The rejected association still fails. The refresh only updates the cache,
+/// and the modality's retry is the attempt that succeeds.
+#[derive(Debug, Clone)]
+struct RejectRefresh {
+    app: AppHandle,
+    throttle: Arc<RefreshThrottle>,
+}
+
+impl RejectRefresh {
+    /// Spawns a refresh unless the throttle admitted one recently. The spawn
+    /// keeps the Aurabox request off the association path, because
+    /// `check_access` is synchronous.
+    fn trigger(&self, calling_ae_title: &str) {
+        if !self.throttle.try_acquire(Instant::now()) {
+            return;
+        }
+
+        let app = self.app.clone();
+        let calling = calling_ae_title.to_string();
+        tauri::async_runtime::spawn(async move {
+            // Without an API key the request cannot succeed. The startup and
+            // periodic refreshes apply the same check.
+            if Config::load(app.clone()).api_key.trim().is_empty() {
+                return;
+            }
+
+            // The log macros expand to a statement, so each arm needs a block.
+            match refresh_from_aurabox(&app).await {
+                Ok(services) => {
+                    log_info!(
+                        "PACS list refreshed after rejected caller {:?}: {} services",
+                        calling,
+                        services.len()
+                    );
+                }
+                Err(e) => {
+                    log_error!(
+                        "PACS list refresh after rejected caller {:?} failed: {}",
+                        calling,
+                        e
+                    );
+                }
+            }
+        });
+    }
 }
 
 impl AccessControl for CallerPolicy {
@@ -56,7 +118,7 @@ impl AccessControl for CallerPolicy {
     ) -> Result<(), AssociationRJServiceUserReason> {
         match self {
             CallerPolicy::AcceptAny => Ok(()),
-            CallerPolicy::AcceptRegistered(allowed) => {
+            CallerPolicy::AcceptRegistered { allowed, on_reject } => {
                 let calling = calling_ae_title.trim();
                 let permitted = allowed.iter().any(|ae| ae.trim() == calling);
                 if permitted {
@@ -72,6 +134,9 @@ impl AccessControl for CallerPolicy {
                             "Rejecting association from {:?}: AE title not in registered PACS list",
                             calling
                         );
+                    }
+                    if let Some(refresh) = on_reject {
+                        refresh.trigger(calling);
                     }
                     Err(AssociationRJServiceUserReason::CallingAETitleNotRecognized)
                 }
@@ -103,10 +168,12 @@ enum PendingDimseCommand {
 impl DICOMServer {
     pub fn new(config: Config, app_handle: AppHandle) -> Self {
         let database = app_handle.state::<Database>().inner().clone();
+        let refresh_throttle = app_handle.state::<Arc<RefreshThrottle>>().inner().clone();
         Self {
             config: Arc::new(config.clone()),
             app_handle: Some(app_handle),
             database,
+            refresh_throttle,
         }
     }
 
@@ -116,6 +183,9 @@ impl DICOMServer {
             config: Arc::new(config),
             app_handle: None,
             database,
+            refresh_throttle: Arc::new(RefreshThrottle::new(
+                crate::store::pacs_refresh::REJECTED_CALLER_REFRESH_INTERVAL,
+            )),
         }
     }
 
@@ -203,12 +273,16 @@ impl DICOMServer {
         let permissive_mode = self.config.permissive_mode == "yes";
         let caller_policy = match &self.app_handle {
             Some(_) if permissive_mode => CallerPolicy::AcceptAny,
-            Some(app) => CallerPolicy::AcceptRegistered(
-                store::pacs_cache::load_cached_services(app)
+            Some(app) => CallerPolicy::AcceptRegistered {
+                allowed: store::pacs_cache::load_cached_services(app)
                     .into_iter()
                     .map(|svc| svc.ae_title)
                     .collect(),
-            ),
+                on_reject: Some(RejectRefresh {
+                    app: app.clone(),
+                    throttle: self.refresh_throttle.clone(),
+                }),
+            },
             None => CallerPolicy::AcceptAny,
         };
 
@@ -941,7 +1015,10 @@ mod caller_policy_tests {
 
     #[test]
     fn empty_registered_list_rejects_every_caller() {
-        let policy = CallerPolicy::AcceptRegistered(Vec::new());
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: Vec::new(),
+            on_reject: None,
+        };
         let err = check(&policy, "MODALITY1").expect_err("expected rejection");
         assert!(matches!(
             err,
@@ -951,15 +1028,20 @@ mod caller_policy_tests {
 
     #[test]
     fn registered_caller_is_admitted() {
-        let policy =
-            CallerPolicy::AcceptRegistered(vec!["MODALITY1".to_string(), "PACS_A".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1".to_string(), "PACS_A".to_string()],
+            on_reject: None,
+        };
         assert!(check(&policy, "MODALITY1").is_ok());
         assert!(check(&policy, "PACS_A").is_ok());
     }
 
     #[test]
     fn unregistered_caller_is_rejected_even_when_others_registered() {
-        let policy = CallerPolicy::AcceptRegistered(vec!["MODALITY1".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1".to_string()],
+            on_reject: None,
+        };
         let err = check(&policy, "ROGUE").expect_err("expected rejection");
         assert!(matches!(
             err,
@@ -971,14 +1053,20 @@ mod caller_policy_tests {
     fn ae_titles_are_compared_after_trimming_whitespace() {
         // DICOM AE titles are 16-byte space-padded on the wire; comparison
         // must tolerate trailing whitespace on either side of the equality.
-        let policy = CallerPolicy::AcceptRegistered(vec!["MODALITY1   ".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1   ".to_string()],
+            on_reject: None,
+        };
         assert!(check(&policy, "MODALITY1").is_ok());
         assert!(check(&policy, "MODALITY1     ").is_ok());
     }
 
     #[test]
     fn ae_title_comparison_is_case_sensitive() {
-        let policy = CallerPolicy::AcceptRegistered(vec!["MODALITY1".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1".to_string()],
+            on_reject: None,
+        };
         assert!(check(&policy, "modality1").is_err());
     }
 }

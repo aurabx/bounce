@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - The Settings connectivity check now shows one short message when it fails, such as "Access was refused (HTTP 401). Check the API key is correct…". Before, it could show the whole HTML error page returned by the server.
 - Aurabox API errors no longer contain the raw response body. This also fixes the PACS tab, which could show a full HTML error page. A short escaped preview of the body (up to 1,000 characters) is written to the log instead.
 - Log lines for failed Aurabox requests no longer include the URL query string, and newlines in response bodies can no longer forge extra log lines.
+- Bounce now refreshes the PACS list from Aurabox automatically, so newly configured modalities are accepted without clicking Refresh.
 
 ## [1.9.5] - 2026-12-01
 

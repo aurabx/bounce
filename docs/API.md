@@ -553,6 +553,40 @@ const unlisten = await listen<UploadProgress>('upload-progress', (event) => {
 
 ---
 
+### Event: `pacs-services-updated`
+
+**Payload**: `DicomService[]` (the full refreshed list, which replaces the previous one)
+
+Emitted after the cached PACS services list is refreshed from Aurabox successfully. A failed refresh emits nothing and leaves the cache unchanged.
+
+Refreshes start from these triggers:
+- Startup, when an API key is set.
+- Every 60 seconds while the receiver is running, when an API key is set.
+- A rejected inbound association from an AE title that is not in the cached list. These refreshes are throttled to one attempt every 10 seconds.
+- The Refresh button on the PACS tab (`refresh_pacs_services`).
+
+**Listen Example**:
+```typescript
+import { listen } from '@tauri-apps/api/event';
+
+interface DicomService {
+  id: string;
+  label: string;
+  ae_title: string;
+  host: string;
+  port: number;
+}
+
+const unlisten = await listen<DicomService[]>('pacs-services-updated', (event) => {
+  setPacsServices(event.payload);
+});
+
+// Cleanup when component unmounts
+unlisten();
+```
+
+---
+
 ## Aurabox REST API
 
 The Bounce backend communicates with Aurabox via REST API for upload coordination.
