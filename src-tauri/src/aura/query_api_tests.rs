@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::aura::query_api::QueryApiClient;
-    use crate::query::models::{CfindResult, DicomService, PacsService};
+    use crate::query::models::{CfindResult, DicomService, GatewayStatusPayload, PacsService};
     use dicom::encoding::TransferSyntaxIndex;
 
     // -----------------------------------------------------------------------
@@ -1205,6 +1205,127 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp["message"], "ok");
+        mock.assert_async().await;
+    }
+
+    // =======================================================================
+    // report_status (POST /api/bounce/status)
+    // =======================================================================
+
+    fn sample_status_payload() -> GatewayStatusPayload {
+        GatewayStatusPayload {
+            ae_title: "BOUNCE".to_string(),
+            port: 104,
+            bind_ip: None,
+            network_ip: Some("192.168.1.10".to_string()),
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_report_status_posts_payload_with_null_bind_ip() {
+        let mut server = mockito::Server::new_async().await;
+        let mock = server
+            .mock("POST", "/api/bounce/status")
+            .match_header("Authorization", "Bearer test-api-key")
+            .match_header("Accept", "application/json")
+            .match_header("Content-Type", "application/json")
+            .match_body(mockito::Matcher::Json(serde_json::json!({
+                "ae_title": "BOUNCE",
+                "port": 104,
+                "bind_ip": null,
+                "network_ip": "192.168.1.10",
+                "version": env!("CARGO_PKG_VERSION"),
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"status":"ok"}"#)
+            .create_async()
+            .await;
+
+        let client = make_client(&server.url());
+        client
+            .report_status(&sample_status_payload())
+            .await
+            .unwrap();
+
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn test_report_status_posts_explicit_bind_ip_and_null_network_ip() {
+        let mut server = mockito::Server::new_async().await;
+        let mock = server
+            .mock("POST", "/api/bounce/status")
+            .match_header("Authorization", "Bearer test-api-key")
+            .match_body(mockito::Matcher::Json(serde_json::json!({
+                "ae_title": "ARCHIVE",
+                "port": 11112,
+                "bind_ip": "10.0.0.5",
+                "network_ip": null,
+                "version": env!("CARGO_PKG_VERSION"),
+            })))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"status":"ok"}"#)
+            .create_async()
+            .await;
+
+        let payload = GatewayStatusPayload {
+            ae_title: "ARCHIVE".to_string(),
+            port: 11112,
+            bind_ip: Some("10.0.0.5".to_string()),
+            network_ip: None,
+            version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        };
+
+        let client = make_client(&server.url());
+        client.report_status(&payload).await.unwrap();
+
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn test_report_status_404_from_older_aura_is_error() {
+        let mut server = mockito::Server::new_async().await;
+        let mock = server
+            .mock("POST", "/api/bounce/status")
+            .with_status(404)
+            .with_body("Not Found")
+            .create_async()
+            .await;
+
+        let client = make_client(&server.url());
+        let result = client.report_status(&sample_status_payload()).await;
+
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("404"), "Error should mention 404: {}", err);
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn test_report_status_422_validation_error_is_surfaced() {
+        let mut server = mockito::Server::new_async().await;
+        let mock = server
+            .mock("POST", "/api/bounce/status")
+            .with_status(422)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"errors":{"ae_title":["The ae title may not be greater than 16 characters."]}}"#)
+            .create_async()
+            .await;
+
+        let client = make_client(&server.url());
+        let result = client.report_status(&sample_status_payload()).await;
+
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("422"), "Error should mention 422: {}", err);
+        assert!(
+            err.contains("ae_title"),
+            "Error should include the response body: {}",
+            err
+        );
         mock.assert_async().await;
     }
 

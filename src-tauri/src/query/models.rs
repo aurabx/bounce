@@ -493,3 +493,24 @@ pub struct MoveResolveResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<MoveDestination>,
 }
+
+// ---------------------------------------------------------------------------
+// Gateway status report
+//
+// Sent when the DICOM receiver starts. Receiver restarts happen on every
+// settings save, so Aura's copy of this gateway's DICOM config stays current.
+// ---------------------------------------------------------------------------
+
+/// Payload sent to `POST /api/bounce/status`.
+///
+/// `bind_ip` is `None` when the receiver listens on all interfaces. The
+/// optional fields serialise as JSON `null` rather than being omitted, because
+/// the API contract lists every field in every request.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct GatewayStatusPayload {
+    pub ae_title: String,
+    pub port: u16,
+    pub bind_ip: Option<String>,
+    pub network_ip: Option<String>,
+    pub version: Option<String>,
+}

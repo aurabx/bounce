@@ -2,6 +2,9 @@
 mod tests {
     use crate::db::database::Database;
     use crate::receiver::dicom_server::DICOMServer;
+    use crate::receiver::server::{
+        build_gateway_status_payload, gateway_status_skip_reason, normalise_bind_ip,
+    };
     use crate::store::config::Config;
     use dicom::core::{DataElement, VR};
     use dicom::dicom_value;
@@ -156,5 +159,89 @@ mod tests {
 
         client_handle.await.unwrap();
         server_handle.await.unwrap();
+    }
+
+    // -----------------------------------------------------------------------
+    // Gateway status report (receiver::server::start)
+    // -----------------------------------------------------------------------
+
+    fn status_test_config(api_key: &str, ip_address: &str) -> Config {
+        Config {
+            base_dir: "./tmp/unused".to_string(),
+            api_key: api_key.to_string(),
+            port: 104,
+            ip_address: ip_address.to_string(),
+            ae_title: "BOUNCE".to_string(),
+            delete_after_success: "no".to_string(),
+            send_logs: "no".to_string(),
+            permissive_mode: "no".to_string(),
+            max_upload_attempts: 10,
+            retry_base_seconds: 30,
+            retry_cap_seconds: 3600,
+            disk_warn_mb: 2048,
+            disk_critical_mb: 512,
+        }
+    }
+
+    #[test]
+    fn test_normalise_bind_ip_blank_and_wildcard_mean_all_interfaces() {
+        assert_eq!(normalise_bind_ip(""), None);
+        assert_eq!(normalise_bind_ip("   "), None);
+        assert_eq!(normalise_bind_ip("0.0.0.0"), None);
+    }
+
+    #[test]
+    fn test_normalise_bind_ip_keeps_specific_address() {
+        assert_eq!(
+            normalise_bind_ip("192.168.1.10"),
+            Some("192.168.1.10".to_string())
+        );
+    }
+
+    #[test]
+    fn test_normalise_bind_ip_trims_surrounding_whitespace() {
+        assert_eq!(
+            normalise_bind_ip(" 10.0.0.5 "),
+            Some("10.0.0.5".to_string())
+        );
+    }
+
+    #[test]
+    fn test_build_gateway_status_payload_maps_config_and_network_ip() {
+        let config = status_test_config("aura_au_bounce_TOKEN", "192.168.1.10");
+        let payload = build_gateway_status_payload(&config, Some("192.168.1.20".parse().unwrap()));
+
+        assert_eq!(payload.ae_title, "BOUNCE");
+        assert_eq!(payload.port, 104);
+        assert_eq!(payload.bind_ip.as_deref(), Some("192.168.1.10"));
+        assert_eq!(payload.network_ip.as_deref(), Some("192.168.1.20"));
+        assert_eq!(payload.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn test_build_gateway_status_payload_all_interfaces_and_unknown_lan_ip() {
+        let config = status_test_config("aura_au_bounce_TOKEN", "0.0.0.0");
+        let payload = build_gateway_status_payload(&config, None);
+
+        assert_eq!(payload.bind_ip, None);
+        assert_eq!(payload.network_ip, None);
+    }
+
+    #[test]
+    fn test_gateway_status_skip_reason_without_api_key() {
+        let config = status_test_config("", "0.0.0.0");
+        assert!(gateway_status_skip_reason(&config).is_some());
+    }
+
+    #[test]
+    fn test_gateway_status_skip_reason_api_key_without_region() {
+        let config = status_test_config("test_key", "0.0.0.0");
+        assert!(gateway_status_skip_reason(&config).is_some());
+    }
+
+    #[test]
+    fn test_gateway_status_skip_reason_none_for_linked_gateway() {
+        let config = status_test_config("aura_au_bounce_TOKEN", "0.0.0.0");
+        assert_eq!(gateway_status_skip_reason(&config), None);
     }
 }

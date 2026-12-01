@@ -1,10 +1,14 @@
+use crate::aura::aura_api::AuraApi;
 use crate::db::database::Database;
+use crate::query::models::GatewayStatusPayload;
 use crate::query::poller::{self, QueryPollerState};
+use crate::store::config::Config;
 use crate::transmitter::retry_scheduler::{self, RetrySchedulerState};
-use crate::{load_config, log_error, log_info, receiver};
+use crate::{load_config, log_error, log_info, log_warn, receiver};
 use local_ip_address::local_ip;
 use receiver::dicom_server::DICOMServer;
 use serde_json::json;
+use std::net::IpAddr;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio;
@@ -41,6 +45,74 @@ pub fn init_server_state() -> ServerState {
         poller_state: poller::init_poller_state(),
         retry_scheduler_state: retry_scheduler::init_retry_scheduler_state(),
     }
+}
+
+/// Normalise the configured bind address for the gateway status report.
+///
+/// A blank address, or `0.0.0.0`, means the receiver listens on every
+/// interface. Both report `None` so Aura can show "all interfaces".
+pub(crate) fn normalise_bind_ip(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "0.0.0.0" {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Build the gateway status payload from the loaded config and the detected LAN address.
+pub(crate) fn build_gateway_status_payload(
+    config: &Config,
+    network_ip: Option<IpAddr>,
+) -> GatewayStatusPayload {
+    GatewayStatusPayload {
+        ae_title: config.ae_title.clone(),
+        port: config.port,
+        bind_ip: normalise_bind_ip(&config.ip_address),
+        network_ip: network_ip.map(|ip| ip.to_string()),
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
+    }
+}
+
+/// Explain why the gateway status report cannot be sent, or `None` when it can.
+///
+/// An empty API key means the gateway is not linked to Aura, which is the same
+/// gate the query poller uses. A key that does not name a region gives no base
+/// URL, and `Config::get_api_endpoint` panics on that, so it is skipped too.
+pub(crate) fn gateway_status_skip_reason(config: &Config) -> Option<&'static str> {
+    if config.api_key.is_empty() {
+        return Some("no API key configured");
+    }
+    if config.region_from_api_key().is_none() {
+        return Some("API key does not name a region, so no Aura base URL is available");
+    }
+    None
+}
+
+/// Report the receiver's DICOM config to Aura on a background task.
+///
+/// Startup never waits on this call. A failure is logged as a warning and
+/// never stops the receiver.
+fn spawn_gateway_status_report(app: AppHandle, config: &Config, network_ip: Option<IpAddr>) {
+    if let Some(reason) = gateway_status_skip_reason(config) {
+        log_info!("Skipping gateway status report to Aura: {}", reason);
+        return;
+    }
+
+    let payload = build_gateway_status_payload(config, network_ip);
+    tokio::spawn(async move {
+        match AuraApi::new(app).report_status(&payload).await {
+            Ok(()) => {
+                log_info!(
+                    "Reported gateway status to Aura (AE {}, port {})",
+                    payload.ae_title,
+                    payload.port
+                );
+            }
+            Err(e) => {
+                log_warn!("Failed to report gateway status to Aura: {}", e);
+            }
+        }
+    });
 }
 
 pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -83,8 +155,20 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         retry_scheduler::start_retry_scheduler(app.clone(), retry_shutdown_rx);
     }
 
-    let local_ip = local_ip().unwrap();
+    // Detection fails on a machine with no usable interface. The receiver still
+    // starts, and the Network endpoint row shows "unavailable".
+    let local_ip = match local_ip() {
+        Ok(ip) => Some(ip),
+        Err(e) => {
+            log_warn!("Could not detect LAN IP address: {}", e);
+            None
+        }
+    };
     log_info!("local IP address: {:?}", local_ip);
+
+    // Called before the receiver task below moves `config`. The report runs on
+    // its own task, so startup does not wait for Aura.
+    spawn_gateway_status_report(app.clone(), &config, local_ip);
 
     // Spawn server in a background task. Clone the handle so the outer
     // function can still acquire a fresh `app.state(...)` after the move
@@ -95,12 +179,17 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         emit_or_log(&app, "log", "Starting server");
         emit_or_log(&app, "running", true);
 
+        let network_endpoint = match local_ip {
+            Some(ip) => format!("tcp//{}:{}", ip, config.port),
+            None => "unavailable".to_string(),
+        };
+
         let details = json!([{
            "label": "Local endpoint",
            "value": format!("tcp//{}:{}", config.ip_address, config.port)
         },{
            "label": "Network endpoint",
-           "value": format!("tcp//{}:{}", local_ip, config.port)
+           "value": network_endpoint
         },{
            "label": "Connected to",
            "value": config.get_api_endpoint()

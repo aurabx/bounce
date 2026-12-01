@@ -342,6 +342,7 @@ environments is done by issuing a new API key, not by reconfiguring Bounce.
 | `/api/bounce/sends/{id}/failed` | POST | Report C-STORE SCU failure | `query_api.rs::post_send_failed` |
 | `/api/bounce/upload/init` | POST | Begin a study upload (assembly handshake) | `aura_api.rs::upload_init` |
 | `/api/bounce/upload/{path}` | POST | Complete a study upload | `aura_api.rs::upload_save` |
+| `/api/bounce/status` | POST | Report the receiver's DICOM config (AE title, port, bind IP, LAN IP, version) each time the receiver starts | `query_api.rs::report_status` |
 
 Of the GETs, only `/api/bounce/config` resembles "config from Aurabox" — it
 carries the dynamic parts of the upload pipeline (TUS endpoint, bearer token,

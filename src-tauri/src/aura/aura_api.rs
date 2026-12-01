@@ -1,6 +1,6 @@
 use crate::aura::query_api::{MoveResolveOutcome, QueryApiClient};
 use crate::query::models::{
-    CfindResult, FindStudiesResponse, FindStudyRequest, MoveResolveRequest,
+    CfindResult, FindStudiesResponse, FindStudyRequest, GatewayStatusPayload, MoveResolveRequest,
     PendingEchosResponse, PendingJobsResponse, PendingQueriesResponse, ServicesResponse,
 };
 use crate::{load_config, log_info};
@@ -309,6 +309,11 @@ impl AuraApi {
     pub async fn post_echo_failed(&self, echo_id: &str, error: String) -> anyhow::Result<Value> {
         log_info!("Posting C-ECHO failure for {}", echo_id);
         self.query_client().post_echo_failed(echo_id, error).await
+    }
+
+    /// Report this gateway's DICOM receiver configuration to Aura.
+    pub async fn report_status(&self, payload: &GatewayStatusPayload) -> anyhow::Result<()> {
+        self.query_client().report_status(payload).await
     }
 
     async fn handle_response(response: Response) -> Result<Value, Error> {

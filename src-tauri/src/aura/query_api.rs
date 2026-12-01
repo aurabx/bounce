@@ -9,10 +9,10 @@
 
 use crate::log_info;
 use crate::query::models::{
-    CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, MoveResolveRequest,
-    MoveResolveResponse, PendingEchosResponse, PendingJobsResponse, PendingQueriesResponse,
-    QueryFailedPayload, QueryResultsPayload, RetrieveFailedPayload, SendFailedPayload,
-    SendProgressPayload, ServicesResponse,
+    CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, GatewayStatusPayload,
+    MoveResolveRequest, MoveResolveResponse, PendingEchosResponse, PendingJobsResponse,
+    PendingQueriesResponse, QueryFailedPayload, QueryResultsPayload, RetrieveFailedPayload,
+    SendFailedPayload, SendProgressPayload, ServicesResponse,
 };
 use reqwest::Client;
 use serde_json::Value;
@@ -538,6 +538,37 @@ impl QueryApiClient {
         );
 
         Ok(parsed)
+    }
+
+    /// Report this gateway's DICOM receiver configuration to Aura.
+    ///
+    /// Calls `POST {base_url}/api/bounce/status`. Any 2xx response counts as
+    /// success. Older Aura versions do not serve this route and answer 404,
+    /// which is returned as an error like any other non-2xx status.
+    pub async fn report_status(&self, payload: &GatewayStatusPayload) -> anyhow::Result<()> {
+        let url = format!("{}/api/bounce/status", self.base_url);
+
+        let response = self
+            .client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .json(payload)
+            .send()
+            .await?;
+
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(anyhow::anyhow!(
+                "Failed to report gateway status: HTTP {} - {}",
+                status,
+                body,
+            ));
+        }
+
+        Ok(())
     }
 
     async fn handle_response(response: reqwest::Response) -> anyhow::Result<Value> {
