@@ -34,9 +34,9 @@ pub struct ServerState {
     // binding (AURA-2291).
     receiver_task: Option<tokio::task::JoinHandle<()>>,
     // Abort handle for the gateway status report task of the latest start.
-    // `start()` aborts an earlier one before it spawns a new one, and `stop()`
-    // aborts the current one. An old report therefore never lands after a newer
-    // one from this process.
+    // `start()` swaps it through `replace_gateway_status_task`, which aborts the
+    // earlier one. `stop()` aborts the current one. An old report therefore never
+    // lands after a newer one from this process.
     gateway_status_task: Option<tokio::task::AbortHandle>,
     poller_state: QueryPollerState,
     retry_scheduler_state: RetrySchedulerState,
@@ -136,6 +136,19 @@ pub(crate) fn gateway_status_client(config: &Config) -> Option<QueryApiClient> {
     ))
 }
 
+/// Install `next` as the gateway status task handle and abort the task it replaces.
+///
+/// Dropping an `AbortHandle` does not stop its task, so the replaced task is
+/// aborted here explicitly. `next` is `None` when this start skips the report.
+pub(crate) fn replace_gateway_status_task(
+    slot: &mut Option<tokio::task::AbortHandle>,
+    next: Option<tokio::task::AbortHandle>,
+) {
+    if let Some(replaced) = std::mem::replace(slot, next) {
+        replaced.abort();
+    }
+}
+
 /// Wait for the receiver's bind signal and return the port it bound.
 ///
 /// Returns `None` when the sender was dropped first. That happens when the
@@ -194,11 +207,6 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         let mut state = app_state.lock().await;
         state.shutdown_sender = Some(shutdown_tx);
 
-        // An earlier status report must not land after this start's report.
-        if let Some(previous) = state.gateway_status_task.take() {
-            previous.abort();
-        }
-
         // Start the query poller alongside the DICOM server
         let (poller_shutdown_tx, poller_shutdown_rx) = oneshot::channel::<()>();
         state.poller_state.shutdown_sender = Some(poller_shutdown_tx);
@@ -239,9 +247,18 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // The report task waits on `bound_rx`, so it posts only once the port is
     // bound. It is created before the receiver task below moves `config`.
     let (bound_tx, bound_rx) = oneshot::channel::<u16>();
-    let report_abort = gateway_status_client(&config).map(|client| {
-        spawn_gateway_status_report(client, config.clone(), local_ip, bound_rx).abort_handle()
-    });
+    let report_task = gateway_status_client(&config)
+        .map(|client| spawn_gateway_status_report(client, config.clone(), local_ip, bound_rx));
+
+    // The only place the report handle is swapped. The earlier report is aborted
+    // here, before this start's receiver can bind and let the new report post.
+    {
+        let mut state = app_state.lock().await;
+        replace_gateway_status_task(
+            &mut state.gateway_status_task,
+            report_task.as_ref().map(|task| task.abort_handle()),
+        );
+    }
 
     // Spawn server in a background task. Clone the handle so the outer
     // function can still acquire a fresh `app.state(...)` after the move
@@ -305,7 +322,6 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // dropping before it returns.
     {
         let mut state = app_state.lock().await;
-        state.gateway_status_task = report_abort;
         state.receiver_task = Some(receiver_task);
     }
 
@@ -336,8 +352,10 @@ pub async fn stop(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     // Abort the status report first, so it cannot post after this stop.
     if let Some(abort) = gateway_status_abort {
-        abort.abort();
-        log_info!("Gateway status report task aborted");
+        if !abort.is_finished() {
+            abort.abort();
+            log_info!("Gateway status report task aborted");
+        }
     }
 
     // Stop the query poller

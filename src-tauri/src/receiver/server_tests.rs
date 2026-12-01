@@ -5,7 +5,8 @@ mod tests {
     use crate::receiver::dicom_server::DICOMServer;
     use crate::receiver::server::{
         ae_title_skip_reason, build_gateway_status_payload, gateway_status_client,
-        gateway_status_skip_reason, normalise_bind_ip, receiver_bound, spawn_gateway_status_report,
+        gateway_status_skip_reason, normalise_bind_ip, receiver_bound, replace_gateway_status_task,
+        spawn_gateway_status_report,
     };
     use crate::store::config::Config;
     use dicom::core::{DataElement, VR};
@@ -456,5 +457,36 @@ mod tests {
         // The receiver binds after the abort. The task is gone, so nothing posts.
         let _ = bound_tx.send(4242);
         route.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn test_replace_gateway_status_task_aborts_the_replaced_task() {
+        let old_task = tokio::spawn(std::future::pending::<()>());
+        let new_task = tokio::spawn(std::future::pending::<()>());
+        let mut slot = Some(old_task.abort_handle());
+
+        replace_gateway_status_task(&mut slot, Some(new_task.abort_handle()));
+
+        let joined = tokio::time::timeout(tokio::time::Duration::from_secs(5), old_task)
+            .await
+            .expect("replaced task should finish once aborted");
+        assert!(joined.unwrap_err().is_cancelled());
+        assert!(!new_task.is_finished(), "the new task must keep running");
+        assert!(slot.is_some(), "the new handle must be installed");
+        new_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_replace_gateway_status_task_with_none_aborts_and_clears() {
+        let old_task = tokio::spawn(std::future::pending::<()>());
+        let mut slot = Some(old_task.abort_handle());
+
+        replace_gateway_status_task(&mut slot, None);
+
+        let joined = tokio::time::timeout(tokio::time::Duration::from_secs(5), old_task)
+            .await
+            .expect("replaced task should finish once aborted");
+        assert!(joined.unwrap_err().is_cancelled());
+        assert!(slot.is_none(), "a skipped report must clear the handle");
     }
 }
