@@ -1,9 +1,10 @@
 name: "publish"
 
+# Releases start only from a version tag. Pushes to main do not build.
 on:
   push:
-    branches:
-      - main
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -26,9 +27,20 @@ jobs:
         id: get_version
         run: |
           VERSION=$(grep -o '"version": *"[^"]*"' src-tauri/tauri.conf.json | cut -d'"' -f4)
-          TAG_NAME="aurabox-bounce-v$VERSION"
+          TAG_NAME="v$VERSION"
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
+
+      - name: Check pushed tag matches app version
+        if: github.ref_type == 'tag'
+        env:
+          PUSHED_TAG: ${{ github.ref_name }}
+          EXPECTED_TAG: ${{ steps.get_version.outputs.tag_name }}
+        run: |
+          if [ "$PUSHED_TAG" != "$EXPECTED_TAG" ]; then
+            echo "Pushed tag '$PUSHED_TAG' does not match the version in src-tauri/tauri.conf.json (expected '$EXPECTED_TAG')." >&2
+            exit 1
+          fi
 
       - name: Get or create release
         id: get_or_create_release
