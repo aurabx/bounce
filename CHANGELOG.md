@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.4] - 2026-12-01
+
+### Internal
+
+- Changed the release workflow to build only from `v*` tags, and to fail when a tag does not match the app version.
+- Changed the release tag format from `aurabox-bounce-vX.Y.Z` to `vX.Y.Z`.
+
 ## [1.9.3] - 2026-11-10
 
 ### Fixed
