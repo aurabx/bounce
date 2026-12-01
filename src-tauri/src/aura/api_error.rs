@@ -196,7 +196,7 @@ pub fn connectivity_user_message(err: &anyhow::Error, endpoint: &str) -> String 
 ///
 /// The response URL is the final one after redirects, so a proxy or captive
 /// portal chooses it. Its query string can carry session tokens.
-fn loggable_url(url: &reqwest::Url) -> String {
+pub(crate) fn loggable_url(url: &reqwest::Url) -> String {
     let mut url = url.clone();
     url.set_query(None);
     url.set_fragment(None);
@@ -208,7 +208,7 @@ fn loggable_url(url: &reqwest::Url) -> String {
 
 /// A capped, escaped body for one log line. Escaping newlines stops a
 /// response body from forging extra lines in the local log file.
-fn log_preview(body: &str) -> String {
+pub(crate) fn log_preview(body: &str) -> String {
     truncate_chars(body, MAX_LOGGED_BODY_CHARS)
         .escape_debug()
         .to_string()

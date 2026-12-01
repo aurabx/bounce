@@ -280,11 +280,12 @@ async fn execute_single_retrieve(api: &AuraApi, config: &Config, retrieve: Retri
             // allows Aura to auto-match the study to the correct patient.
             if let Some(ref patient_id) = retrieve.patient_id {
                 let marker_path = config.resolve_retrieve_marker_path(&retrieve.study_instance_uid);
+                // patient_id stays out of the log: Info lines are shipped
+                // off-site when remote logging is on.
                 log_info!(
-                    "Query poller: writing retrieve marker at {:?} for study {} with patient_id {}",
+                    "Query poller: writing retrieve marker at {:?} for study {}",
                     marker_path,
                     retrieve.study_instance_uid,
-                    patient_id,
                 );
                 if let Err(e) = std::fs::write(&marker_path, patient_id) {
                     log_error!(
@@ -294,9 +295,8 @@ async fn execute_single_retrieve(api: &AuraApi, config: &Config, retrieve: Retri
                     );
                 } else {
                     log_info!(
-                        "Query poller: wrote retrieve marker for study {} with patient_id {}",
+                        "Query poller: wrote retrieve marker for study {}",
                         retrieve.study_instance_uid,
-                        patient_id,
                     );
                 }
             } else {
