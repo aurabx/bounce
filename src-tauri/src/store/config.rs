@@ -85,6 +85,22 @@ pub fn log_site_id(api_key: &str) -> String {
     format!("{}-{}", region, hash)
 }
 
+/// Read the API key from `store.json` without panicking.
+///
+/// Applies the same rule as `Config::load`: only a JSON string counts. Returns
+/// `None` when the store cannot be opened or holds no string key. Use this on
+/// paths that must not panic, such as the unauthenticated receive path, where
+/// `Config::load` would unwrap a store-open failure.
+pub fn read_api_key(app_handle: &AppHandle) -> Option<String> {
+    let store = app_handle.store("store.json").ok()?;
+    api_key_from_value(store.get("api_key"))
+}
+
+/// Extract the API key from a raw store value. Only a JSON string counts.
+pub(crate) fn api_key_from_value(value: Option<serde_json::Value>) -> Option<String> {
+    value.and_then(|v| v.as_str().map(str::to_owned))
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
     pub base_dir: String,

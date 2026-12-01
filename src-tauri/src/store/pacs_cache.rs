@@ -3,8 +3,8 @@
 //! Persisted to the same `store.json` plugin-store as the rest of Bounce's
 //! settings, under the key `pacs_services`. The PACS tab reads from this
 //! cache synchronously on mount so the list survives restarts and brief
-//! Aurabox outages; the Refresh button (and startup probe) write through
-//! the cache after a successful `fetch_services()` call.
+//! Aurabox outages. Writes go through `store::pacs_refresh`, which only
+//! saves after a successful `fetch_services()` call.
 
 use crate::query::models::DicomService;
 use serde_json::Value;

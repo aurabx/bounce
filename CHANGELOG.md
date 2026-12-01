@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Log lines for failed Aurabox requests no longer include the URL query string, and newlines in response bodies can no longer forge extra log lines.
 - Logs no longer contain patient names, patient IDs, birth dates or accession numbers. These values were logged during C-FIND queries, C-MOVE retrieves and uploads, and were sent to remote logging when it was on. Logs now show only whether each value was set.
 - A failed WADO-RS fetch from Uhura no longer sends the response body to Aurabox in the send-failure report. The report carries only the HTTP status, and the log records only the body length.
+- Bounce now refreshes the PACS list from Aurabox automatically, so newly configured modalities are accepted without clicking Refresh.
 
 ### Security
 
