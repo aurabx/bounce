@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-02
+
 ### Added
 
 - Bounce reports its receiver details to Aura once the receiver starts listening: AE title, bound port, bind address, detected LAN address and version.
@@ -18,10 +20,19 @@ All notable changes to this project will be documented in this file.
 - A failed WADO-RS fetch from Uhura no longer sends the response body to Aurabox in the send-failure report. The report carries only the HTTP status, and the log records only the body length.
 - Bounce now refreshes the PACS list from Aurabox automatically, so newly configured modalities are accepted without clicking Refresh.
 - The receiver no longer crashes at startup when the LAN address cannot be detected. The Network endpoint row shows "unavailable" instead.
+- The DICOM receiver no longer ends its receive task when the local store fails while it rejects an unknown caller.
+- Overlapping PACS list refreshes no longer let an older response overwrite a newer one. Refreshes now run one at a time, and each Aurabox services request times out after 30 seconds.
 
 ### Security
 
 - Stopped sending the Aurabox API key to Better Stack with remote log records. Each record now carries a non-secret site ID instead, in the form `REGION-HASH` (for example `au-3f9a1c2b`). The hash is the first 8 hex characters of the SHA-256 of the key. Every site that had remote logging turned on should rotate its API key, because earlier versions already sent it.
+
+### Internal
+
+- Applied `cargo fmt` to 18 Rust source files. Formatting only, with no logic changes.
+- Fixed `react-hooks/exhaustive-deps` warnings in the PACS, Settings and Tray components.
+- Set `root: true` in the ESLint config, so `npm run lint` does not read parent `.eslintrc.json` files when the repo sits inside another checkout, such as a git worktree.
+- Removed the Automatic-generated `AGENTS.md`, `CLAUDE.md` and `.mcp.json` from git, and added them to `.gitignore`.
 
 ## [1.9.5] - 2026-12-01
 
