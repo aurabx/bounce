@@ -125,14 +125,21 @@ pub async fn handle_api_response(response: Response) -> anyhow::Result<Value> {
 
 /// Like [`handle_api_response`], then deserialise the JSON into `T`.
 ///
-/// A shape mismatch becomes [`ApiParseError`]. Serde can quote a value from
-/// the body in its message, so the detail is cut to [`MAX_MESSAGE_CHARS`].
+/// A shape mismatch becomes [`ApiParseError`]. Serde's message for a shape
+/// mismatch can quote a value from the body, which may be patient data. So
+/// neither the log nor the error includes that message.
 pub async fn handle_api_response_as<T: DeserializeOwned>(response: Response) -> anyhow::Result<T> {
+    let url = loggable_url(response.url());
     let value = handle_api_response(response).await?;
     serde_json::from_value(value).map_err(|e| {
-        log_error!("API response did not match the expected shape: {}", e);
+        log_error!(
+            "API response from {} did not match the expected {} shape ({:?} error)",
+            url,
+            std::any::type_name::<T>(),
+            e.classify()
+        );
         ApiParseError {
-            detail: truncate_chars(&e.to_string(), MAX_MESSAGE_CHARS),
+            detail: "response did not match the expected shape".to_string(),
         }
         .into()
     })
@@ -385,18 +392,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn handle_api_response_as_caps_shape_error() {
+    async fn handle_api_response_as_hides_body_values() {
         #[derive(Debug, serde::Deserialize)]
         #[allow(dead_code)]
         struct Expect {
             count: u32,
         }
         let mut server = mockito::Server::new_async().await;
-        let long = "x".repeat(1000);
         let mock = server
             .mock("GET", "/shape")
             .with_status(200)
-            .with_body(serde_json::json!({ "count": long }).to_string())
+            .with_body(r#"{"count":"SMITH^JOHN"}"#)
             .create_async()
             .await;
 
@@ -406,8 +412,8 @@ mod tests {
         let err = handle_api_response_as::<Expect>(response)
             .await
             .expect_err("should fail");
-        let parse = err.downcast_ref::<ApiParseError>().expect("ApiParseError");
-        assert!(parse.detail.chars().count() <= MAX_MESSAGE_CHARS + 1);
+        assert!(err.downcast_ref::<ApiParseError>().is_some());
+        assert!(!err.to_string().contains("SMITH"), "{}", err);
 
         mock.assert_async().await;
     }
