@@ -7,15 +7,23 @@
 //! The main [`super::aura_api::AuraApi`] delegates to this client, resolving
 //! the `base_url` and `api_key` from the Tauri config store.
 
+use crate::aura::api_error::{handle_api_response, handle_api_response_as};
 use crate::log_info;
 use crate::query::models::{
-    CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, MoveResolveRequest,
-    MoveResolveResponse, PendingEchosResponse, PendingJobsResponse, PendingQueriesResponse,
-    QueryFailedPayload, QueryResultsPayload, RetrieveFailedPayload, SendFailedPayload,
-    SendProgressPayload, ServicesResponse,
+    CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, GatewayStatusPayload,
+    MoveResolveRequest, MoveResolveResponse, PendingEchosResponse, PendingJobsResponse,
+    PendingQueriesResponse, QueryFailedPayload, QueryResultsPayload, RetrieveFailedPayload,
+    SendFailedPayload, SendProgressPayload, ServicesResponse,
 };
 use reqwest::Client;
 use serde_json::Value;
+use std::time::Duration;
+
+/// How long a gateway status request may take before it is abandoned.
+///
+/// Only the status request uses this limit. Other Aura calls keep their
+/// existing behaviour.
+const GATEWAY_STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// HTTP client for query-related Aurabox API endpoints.
 ///
@@ -69,20 +77,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch services: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: ServicesResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!("Failed to parse services response: {}. Raw: {}", e, body,)
-        })?;
+        let parsed: ServicesResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch services: {}", e))?;
 
         Ok(parsed)
     }
@@ -102,24 +99,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch pending queries: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: PendingQueriesResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse pending queries response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: PendingQueriesResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch pending queries: {}", e))?;
 
         Ok(parsed)
     }
@@ -188,24 +170,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch pending jobs: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: PendingJobsResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse pending jobs response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: PendingJobsResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch pending jobs: {}", e))?;
 
         Ok(parsed)
     }
@@ -356,24 +323,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch pending echos: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: PendingEchosResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse pending echos response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: PendingEchosResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch pending echos: {}", e))?;
 
         Ok(parsed)
     }
@@ -454,23 +406,9 @@ impl QueryApiClient {
             return Ok(MoveResolveOutcome::DestinationUnknown);
         }
 
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to resolve move: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: MoveResolveResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse move/resolve response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: MoveResolveResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to resolve move: {}", e))?;
 
         Ok(MoveResolveOutcome::Resolved(parsed))
     }
@@ -507,29 +445,9 @@ impl QueryApiClient {
             url
         );
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            log_info!(
-                "Aura query: non-success response body from {} => {}",
-                url,
-                body,
-            );
-            return Err(anyhow::anyhow!(
-                "Failed to query Aura studies: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: FindStudiesResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse find studies response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: FindStudiesResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to query Aura studies: {}", e))?;
 
         log_info!(
             "Aura query: parsed {} studies from {}",
@@ -540,32 +458,40 @@ impl QueryApiClient {
         Ok(parsed)
     }
 
-    async fn handle_response(response: reqwest::Response) -> anyhow::Result<Value> {
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await?;
+    /// Report this gateway's DICOM receiver configuration to Aura.
+    ///
+    /// Calls `POST {base_url}/api/bounce/status`. A 2xx JSON response counts
+    /// as success. An older Aura answers 404 because it does not serve this
+    /// route yet, and that case gets its own error text. Other failures go
+    /// through the shared response handler, so the response body never
+    /// reaches the error text. The request gives up after
+    /// [`GATEWAY_STATUS_TIMEOUT`].
+    pub async fn report_status(&self, payload: &GatewayStatusPayload) -> anyhow::Result<()> {
+        let url = format!("{}/api/bounce/status", self.base_url);
 
-            let error_detail = match serde_json::from_str::<Value>(&body) {
-                Ok(json_error) => json_error,
-                Err(_) => serde_json::json!({"raw_error": body}),
-            };
+        let response = self
+            .client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .json(payload)
+            .timeout(GATEWAY_STATUS_TIMEOUT)
+            .send()
+            .await?;
 
+        let status = response.status();
+        if status.as_u16() == 404 {
             return Err(anyhow::anyhow!(
-                "API request failed with status {}: {:?}",
-                status,
-                error_detail
+                "this Aura does not support /api/bounce/status yet (HTTP 404)"
             ));
         }
 
-        let body = response.text().await?;
-        let result: Value = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse API response: {}. Raw response: {}",
-                e,
-                body
-            )
-        })?;
+        handle_api_response(response).await?;
+        Ok(())
+    }
 
-        Ok(result)
+    async fn handle_response(response: reqwest::Response) -> anyhow::Result<Value> {
+        handle_api_response(response).await
     }
 }

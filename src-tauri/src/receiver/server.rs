@@ -1,10 +1,14 @@
+use crate::aura::query_api::QueryApiClient;
 use crate::db::database::Database;
+use crate::query::models::GatewayStatusPayload;
 use crate::query::poller::{self, QueryPollerState};
+use crate::store::config::Config;
 use crate::transmitter::retry_scheduler::{self, RetrySchedulerState};
-use crate::{load_config, log_error, log_info, receiver};
+use crate::{load_config, log_error, log_info, log_warn, receiver};
 use local_ip_address::local_ip;
 use receiver::dicom_server::DICOMServer;
 use serde_json::json;
+use std::net::IpAddr;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio;
@@ -29,6 +33,11 @@ pub struct ServerState {
     // the bound port in a state that blocks the next instance from
     // binding (AURA-2291).
     receiver_task: Option<tokio::task::JoinHandle<()>>,
+    // Abort handle for the gateway status report task of the latest start.
+    // `start()` swaps it through `replace_gateway_status_task`, which aborts the
+    // earlier one. `stop()` aborts the current one. An old report therefore never
+    // lands after a newer one from this process.
+    gateway_status_task: Option<tokio::task::AbortHandle>,
     poller_state: QueryPollerState,
     retry_scheduler_state: RetrySchedulerState,
 }
@@ -38,9 +47,149 @@ pub fn init_server_state() -> ServerState {
     ServerState {
         shutdown_sender: None,
         receiver_task: None,
+        gateway_status_task: None,
         poller_state: poller::init_poller_state(),
         retry_scheduler_state: retry_scheduler::init_retry_scheduler_state(),
     }
+}
+
+/// Normalise the configured bind address for the gateway status report.
+///
+/// A blank, unparseable or unspecified address (`0.0.0.0` or `::`) means the
+/// receiver listens on every interface, so the report sends `None` for it.
+pub(crate) fn normalise_bind_ip(raw: &str) -> Option<String> {
+    let addr: IpAddr = raw.trim().parse().ok()?;
+    if addr.is_unspecified() {
+        return None;
+    }
+    Some(addr.to_string())
+}
+
+/// Longest AE title Aura accepts. DICOM AE titles are at most 16 characters.
+const MAX_REPORT_AE_TITLE_CHARS: usize = 16;
+
+/// Explain why the AE title cannot go in a status report, or `None` when it can.
+///
+/// The check uses the trimmed title, because the report sends the trimmed value.
+/// Aura rejects an empty or over-long title with a 422 on every start.
+pub(crate) fn ae_title_skip_reason(ae_title: &str) -> Option<String> {
+    let length = ae_title.trim().chars().count();
+    if length == 0 || length > MAX_REPORT_AE_TITLE_CHARS {
+        return Some(format!(
+            "AE title must be 1 to {} characters after trimming, but it has {}",
+            MAX_REPORT_AE_TITLE_CHARS, length
+        ));
+    }
+    None
+}
+
+/// Build the gateway status payload from one config snapshot.
+///
+/// `bound_port` is the port the listener actually bound. It can differ from
+/// `config.port`, for example when the configured port is 0.
+pub(crate) fn build_gateway_status_payload(
+    config: &Config,
+    network_ip: Option<IpAddr>,
+    bound_port: u16,
+) -> GatewayStatusPayload {
+    GatewayStatusPayload {
+        ae_title: config.ae_title.trim().to_string(),
+        port: bound_port,
+        bind_ip: normalise_bind_ip(&config.ip_address),
+        network_ip: network_ip.map(|ip| ip.to_string()),
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
+    }
+}
+
+/// Explain why the gateway status report cannot be sent, or `None` when it can.
+///
+/// An empty API key means the gateway is not linked to Aura, which is the same
+/// gate the query poller uses. A key that does not name a region gives no base
+/// URL, and `Config::get_api_endpoint` panics on that, so it is skipped too.
+pub(crate) fn gateway_status_skip_reason(config: &Config) -> Option<&'static str> {
+    if config.api_key.is_empty() {
+        return Some("no API key configured");
+    }
+    if config.region_from_api_key().is_none() {
+        return Some("API key does not name a region, so no Aura base URL is available");
+    }
+    None
+}
+
+/// Build the client for the gateway status report from one config snapshot.
+///
+/// Returns `None` when the report must not be sent, and logs why. The skip
+/// rules run before `get_api_endpoint`, so that call never sees a key without a
+/// region.
+pub(crate) fn gateway_status_client(config: &Config) -> Option<QueryApiClient> {
+    if let Some(reason) = gateway_status_skip_reason(config) {
+        log_info!("Skipping gateway status report to Aura: {}", reason);
+        return None;
+    }
+    if let Some(reason) = ae_title_skip_reason(&config.ae_title) {
+        log_warn!("Skipping gateway status report to Aura: {}", reason);
+        return None;
+    }
+    Some(QueryApiClient::new(
+        config.get_api_endpoint(),
+        config.api_key.clone(),
+    ))
+}
+
+/// Install `next` as the gateway status task handle and abort the task it replaces.
+///
+/// Dropping an `AbortHandle` does not stop its task, so the replaced task is
+/// aborted here explicitly. `next` is `None` when this start skips the report.
+pub(crate) fn replace_gateway_status_task(
+    slot: &mut Option<tokio::task::AbortHandle>,
+    next: Option<tokio::task::AbortHandle>,
+) {
+    if let Some(replaced) = std::mem::replace(slot, next) {
+        replaced.abort();
+    }
+}
+
+/// Wait for the receiver's bind signal and return the port it bound.
+///
+/// Returns `None` when the sender was dropped first. That happens when the
+/// bind fails, or when the receiver shuts down before it binds.
+pub(crate) async fn receiver_bound(bound: oneshot::Receiver<u16>) -> Option<u16> {
+    bound.await.ok()
+}
+
+/// Post the receiver's DICOM config to Aura once the receiver has bound a port.
+///
+/// The task owns the client and a config snapshot, so it never reloads settings
+/// or re-derives the base URL. It waits on `bound`, so a receiver that never
+/// binds never reports. Startup does not wait on this task. `start()` keeps an
+/// abort handle for it, and `stop()` aborts it. A failure is logged as a
+/// warning and never stops the receiver.
+pub(crate) fn spawn_gateway_status_report(
+    client: QueryApiClient,
+    config: Config,
+    network_ip: Option<IpAddr>,
+    bound: oneshot::Receiver<u16>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let Some(bound_port) = receiver_bound(bound).await else {
+            log_info!("Skipping gateway status report to Aura: the receiver did not start");
+            return;
+        };
+
+        let payload = build_gateway_status_payload(&config, network_ip, bound_port);
+        match client.report_status(&payload).await {
+            Ok(()) => {
+                log_info!(
+                    "Reported gateway status to Aura (AE {}, port {})",
+                    payload.ae_title,
+                    payload.port
+                );
+            }
+            Err(e) => {
+                log_warn!("Gateway status report to Aura failed: {}", e);
+            }
+        }
+    })
 }
 
 pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -83,8 +232,33 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         retry_scheduler::start_retry_scheduler(app.clone(), retry_shutdown_rx);
     }
 
-    let local_ip = local_ip().unwrap();
+    // Detection fails on a machine with no usable interface. The receiver still
+    // starts, and the Network endpoint row shows "unavailable".
+    let local_ip = match local_ip() {
+        Ok(ip) => Some(ip),
+        Err(e) => {
+            log_warn!("Could not detect LAN IP address: {}", e);
+            None
+        }
+    };
     log_info!("local IP address: {:?}", local_ip);
+
+    // The client is built from this config snapshot, after the skip rules pass.
+    // The report task waits on `bound_rx`, so it posts only once the port is
+    // bound. It is created before the receiver task below moves `config`.
+    let (bound_tx, bound_rx) = oneshot::channel::<u16>();
+    let report_task = gateway_status_client(&config)
+        .map(|client| spawn_gateway_status_report(client, config.clone(), local_ip, bound_rx));
+
+    // The only place the report handle is swapped. The earlier report is aborted
+    // here, before this start's receiver can bind and let the new report post.
+    {
+        let mut state = app_state.lock().await;
+        replace_gateway_status_task(
+            &mut state.gateway_status_task,
+            report_task.as_ref().map(|task| task.abort_handle()),
+        );
+    }
 
     // Spawn server in a background task. Clone the handle so the outer
     // function can still acquire a fresh `app.state(...)` after the move
@@ -95,12 +269,17 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         emit_or_log(&app, "log", "Starting server");
         emit_or_log(&app, "running", true);
 
+        let network_endpoint = match local_ip {
+            Some(ip) => format!("tcp//{}:{}", ip, config.port),
+            None => "unavailable".to_string(),
+        };
+
         let details = json!([{
            "label": "Local endpoint",
            "value": format!("tcp//{}:{}", config.ip_address, config.port)
         },{
            "label": "Network endpoint",
-           "value": format!("tcp//{}:{}", local_ip, config.port)
+           "value": network_endpoint
         },{
            "label": "Connected to",
            "value": config.get_api_endpoint()
@@ -121,7 +300,7 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
         // Wrap the server task in a select to handle shutdown
         tokio::select! {
-            result = dicom_server.start() => {
+            result = dicom_server.start(bound_tx) => {
                 if let Err(err) = result {
                     log_error!("Dicom server error: {:?}", err);
                     emit_or_log(&app, "log", format!("Server error: {}", err));
@@ -161,12 +340,22 @@ pub async fn stop(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let mut poller_shutdown_sender = None;
     let mut retry_shutdown_sender = None;
     let mut receiver_task = None;
+    let mut gateway_status_abort = None;
     {
         let mut state = app_state.lock().await;
         shutdown_sender = state.shutdown_sender.take();
         poller_shutdown_sender = state.poller_state.shutdown_sender.take();
         retry_shutdown_sender = state.retry_scheduler_state.shutdown_sender.take();
         receiver_task = state.receiver_task.take();
+        gateway_status_abort = state.gateway_status_task.take();
+    }
+
+    // Abort the status report first, so it cannot post after this stop.
+    if let Some(abort) = gateway_status_abort {
+        if !abort.is_finished() {
+            abort.abort();
+            log_info!("Gateway status report task aborted");
+        }
     }
 
     // Stop the query poller

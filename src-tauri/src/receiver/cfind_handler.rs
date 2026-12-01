@@ -204,11 +204,11 @@ fn send_cfind_pending(
             ),
             (
                 "accession_number",
-                dimse::format_optional_str(result.accession_number.as_deref()),
+                dimse::format_redacted_str(result.accession_number.as_deref()),
             ),
             (
                 "patient_id",
-                dimse::format_optional_str(result.patient_id.as_deref()),
+                dimse::format_redacted_str(result.patient_id.as_deref()),
             ),
         ],
     );

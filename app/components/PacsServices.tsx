@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { invokeCommand } from '@/app/lib/commands'
 import { useAppDispatch, useAppSelector } from '@/app/lib/hook'
 import { setDicomServices } from '@/app/lib/store'
@@ -34,6 +35,32 @@ export default function PacsServices() {
             }
         }
         loadFromCache()
+    }, [dispatch])
+
+    // The backend refreshes the cache on its own (startup, periodic, and after
+    // a rejected caller). Mirror each successful refresh into the store.
+    useEffect(() => {
+        let unlisten: (() => void) | undefined
+        let cancelled = false
+
+        listen<DicomService[]>('pacs-services-updated', (event) => {
+            dispatch(setDicomServices(event.payload))
+        })
+            .then((dispose) => {
+                if (cancelled) {
+                    dispose()
+                    return
+                }
+                unlisten = dispose
+            })
+            .catch((err) => {
+                console.error('Failed to subscribe to pacs-services-updated:', err)
+            })
+
+        return () => {
+            cancelled = true
+            unlisten?.()
+        }
     }, [dispatch])
 
     const refresh = async () => {

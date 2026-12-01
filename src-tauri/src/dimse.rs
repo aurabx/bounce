@@ -19,6 +19,23 @@ pub(crate) fn format_optional_str(value: Option<&str>) -> String {
         .to_string()
 }
 
+/// Log form of a field that may hold patient-identifying data.
+///
+/// Logs at Info and above are shipped off-site when remote logging is on, so
+/// this shows only whether the value was set, never the value itself.
+pub(crate) fn format_redacted_str(value: Option<&str>) -> String {
+    match value.filter(|inner| !inner.is_empty()) {
+        Some(_) => "<redacted>".to_string(),
+        None => "n/a".to_string(),
+    }
+}
+
+/// True for tags whose values identify a patient: the whole Patient group
+/// (0010,xxxx) plus Accession Number (0008,0050).
+pub(crate) fn is_patient_identifying_tag(tag: dicom::core::Tag) -> bool {
+    tag.group() == 0x0010 || tag == dicom::dictionary_std::tags::ACCESSION_NUMBER
+}
+
 pub(crate) fn format_optional_u16(value: Option<u16>) -> String {
     value
         .map(|inner| inner.to_string())

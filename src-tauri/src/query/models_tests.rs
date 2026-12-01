@@ -974,4 +974,74 @@ mod tests {
         let deserialized: RetrieveFailedPayload = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.error, original.error);
     }
+
+    // -----------------------------------------------------------------------
+    // Debug redaction (Info logs are shipped off-site with remote logging on)
+    // -----------------------------------------------------------------------
+
+    fn assert_no_patient_values(debug: &str) {
+        for secret in ["DOE^JOHN", "PID-SECRET", "ACC-SECRET"] {
+            assert!(!debug.contains(secret), "{} leaked into {}", secret, debug);
+        }
+    }
+
+    #[test]
+    fn test_query_filters_debug_redacts_patient_fields() {
+        let filters = QueryFilters {
+            patient_name: Some("DOE^JOHN".to_string()),
+            patient_id: Some("PID-SECRET".to_string()),
+            study_date: Some("20240615".to_string()),
+            accession_number: Some("ACC-SECRET".to_string()),
+            modality: Some("MR".to_string()),
+            study_instance_uid: None,
+        };
+        let debug = format!("{:?}", filters);
+        assert_no_patient_values(&debug);
+        assert!(debug.contains("patient_name: <redacted>"));
+        assert!(debug.contains("20240615"));
+        assert!(debug.contains("MR"));
+        assert!(debug.contains("study_instance_uid: None"));
+    }
+
+    #[test]
+    fn test_query_filters_debug_shows_none_for_unset_patient_fields() {
+        let debug = format!("{:?}", QueryFilters::default());
+        assert!(debug.contains("patient_name: None"));
+        assert!(!debug.contains("<redacted>"));
+    }
+
+    #[test]
+    fn test_find_study_request_debug_redacts_patient_fields() {
+        let request = FindStudyRequest {
+            patient_name: Some("DOE^JOHN".to_string()),
+            patient_id: Some("PID-SECRET".to_string()),
+            accession_number: Some("ACC-SECRET".to_string()),
+            study_date: Some("20240615".to_string()),
+            limit: Some(50),
+            ..Default::default()
+        };
+        let debug = format!("{:?}", request);
+        assert_no_patient_values(&debug);
+        assert!(debug.contains("20240615"));
+        assert!(debug.contains("limit: Some(50)"));
+    }
+
+    #[test]
+    fn test_retrieve_job_debug_redacts_patient_id() {
+        let job = RetrieveJob {
+            id: "job-1".to_string(),
+            service: RetrieveService {
+                id: "svc-1".to_string(),
+                ae_title: "PACS".to_string(),
+                host: "10.0.0.1".to_string(),
+                port: 104,
+            },
+            study_instance_uid: "1.2.3.4".to_string(),
+            patient_id: Some("PID-SECRET".to_string()),
+        };
+        let debug = format!("{:?}", job);
+        assert_no_patient_values(&debug);
+        assert!(debug.contains("1.2.3.4"));
+        assert!(debug.contains("patient_id: <redacted>"));
+    }
 }

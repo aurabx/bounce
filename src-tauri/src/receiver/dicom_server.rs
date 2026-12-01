@@ -4,8 +4,9 @@ use crate::dimse;
 use crate::receiver::cfind_handler;
 use crate::receiver::cmove_handler;
 use crate::receiver::metadata::Metadata;
+use crate::store::pacs_refresh::{api_key_configured, refresh_if_idle, RefreshThrottle};
 use crate::transmitter::transmission::QueueUpload;
-use crate::{load_config, log_error, log_info, log_warn, receiver, store};
+use crate::{load_config, log_debug, log_error, log_info, log_warn, receiver, store};
 use dicom::core::{DataElement, Tag, VR};
 use dicom::dicom_value;
 use dicom::dictionary_std::tags;
@@ -17,11 +18,13 @@ use dicom_ul::pdu::{AssociationRJServiceUserReason, UserIdentity};
 use dicom_ul::{pdu::PDataValueType, Pdu};
 use receiver::enums::{ABSTRACT_SYNTAXES, STUDY_ROOT_FIND, STUDY_ROOT_MOVE};
 use snafu::{OptionExt, Report, ResultExt, Whatever};
+use std::collections::HashSet;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use store::config::Config;
+use std::time::Instant;
+use store::config::{read_api_key, Config};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone)]
@@ -29,21 +32,81 @@ pub struct DICOMServer {
     config: Arc<Config>,
     app_handle: Option<AppHandle>,
     database: Database,
+    /// Shared with every receiver run, so the rejection refresh window is
+    /// process-wide rather than reset on each restart.
+    refresh_throttle: Arc<RefreshThrottle>,
 }
 
 /// Policy controlling which remote application entities are allowed to open
 /// an association with this Bounce instance.
 ///
-/// `AcceptRegistered(list)` accepts only callers whose AE title appears in the
+/// `AcceptRegistered` accepts only callers whose AE title appears in the
 /// configured PACS list. An empty list rejects every caller — that is how
 /// Bounce refuses unregistered connections when no PACS has been configured
 /// (AURA-2296). `AcceptAny` exists for the unit tests, which exercise the
 /// protocol path without a `tauri::AppHandle` available to read the PACS
 /// cache from.
-#[derive(Debug, Clone)]
+///
+/// When `on_reject` is set, it runs with the trimmed calling AE title on every
+/// rejection. `run_store_sync` uses it to start a throttled PACS refresh.
+#[derive(Clone)]
 enum CallerPolicy {
     AcceptAny,
-    AcceptRegistered(Vec<String>),
+    AcceptRegistered {
+        allowed: Vec<String>,
+        on_reject: Option<RejectHook>,
+    },
+}
+
+/// Hook run with the trimmed calling AE title when a caller is rejected.
+type RejectHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+impl std::fmt::Debug for CallerPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallerPolicy::AcceptAny => f.write_str("AcceptAny"),
+            CallerPolicy::AcceptRegistered { allowed, on_reject } => f
+                .debug_struct("AcceptRegistered")
+                .field("allowed", allowed)
+                .field("on_reject", &on_reject.as_ref().map(|_| "<hook>"))
+                .finish(),
+        }
+    }
+}
+
+/// Start a throttled background PACS refresh after a rejected caller.
+///
+/// The API key check runs before the throttle, so a rejection while no key is
+/// set does not use up the refresh window. The rejected association still
+/// fails. The refresh only updates the cache, and the modality's retry is the
+/// attempt that succeeds.
+fn refresh_after_rejection(app: &AppHandle, throttle: &RefreshThrottle, calling_ae_title: &str) {
+    // Read without panicking: this runs on the unauthenticated association path.
+    let Some(api_key) = read_api_key(app) else {
+        log_debug!(
+            "PACS refresh after rejected caller {:?} skipped: no readable API key",
+            calling_ae_title
+        );
+        return;
+    };
+    if !api_key_configured(&api_key) {
+        return;
+    }
+    if !throttle.try_acquire(Instant::now()) {
+        return;
+    }
+
+    let app = app.clone();
+    let calling = calling_ae_title.to_string();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = refresh_if_idle(&app).await {
+            log_warn!(
+                "PACS list refresh after rejected caller {:?} failed: {}",
+                calling,
+                e
+            );
+        }
+    });
 }
 
 impl AccessControl for CallerPolicy {
@@ -56,7 +119,7 @@ impl AccessControl for CallerPolicy {
     ) -> Result<(), AssociationRJServiceUserReason> {
         match self {
             CallerPolicy::AcceptAny => Ok(()),
-            CallerPolicy::AcceptRegistered(allowed) => {
+            CallerPolicy::AcceptRegistered { allowed, on_reject } => {
                 let calling = calling_ae_title.trim();
                 let permitted = allowed.iter().any(|ae| ae.trim() == calling);
                 if permitted {
@@ -72,6 +135,9 @@ impl AccessControl for CallerPolicy {
                             "Rejecting association from {:?}: AE title not in registered PACS list",
                             calling
                         );
+                    }
+                    if let Some(hook) = on_reject {
+                        hook(calling);
                     }
                     Err(AssociationRJServiceUserReason::CallingAETitleNotRecognized)
                 }
@@ -103,10 +169,12 @@ enum PendingDimseCommand {
 impl DICOMServer {
     pub fn new(config: Config, app_handle: AppHandle) -> Self {
         let database = app_handle.state::<Database>().inner().clone();
+        let refresh_throttle = app_handle.state::<Arc<RefreshThrottle>>().inner().clone();
         Self {
             config: Arc::new(config.clone()),
             app_handle: Some(app_handle),
             database,
+            refresh_throttle,
         }
     }
 
@@ -116,10 +184,22 @@ impl DICOMServer {
             config: Arc::new(config),
             app_handle: None,
             database,
+            refresh_throttle: Arc::new(RefreshThrottle::new(
+                crate::store::pacs_refresh::REJECTED_CALLER_REFRESH_INTERVAL,
+            )),
         }
     }
 
-    pub async fn start(&self) -> Result<(), Box<dyn std::error::Error>> {
+    /// Bind the listener and serve associations until the future is dropped.
+    ///
+    /// `bound` receives the port the listener actually bound, which can differ
+    /// from the configured port when that is 0. Dropping it unsent tells the
+    /// caller the receiver never started, for example when the output directory
+    /// cannot be created or the bind fails.
+    pub async fn start(
+        &self,
+        bound: tokio::sync::oneshot::Sender<u16>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let server = Arc::new(self.clone());
         let port = server.config.port;
         let out_dir = server.config.get_base_dir().clone();
@@ -135,7 +215,12 @@ impl DICOMServer {
         // let listen_addr = SocketAddrV4::new(Ipv4Addr::from(0), port);
         let listen_addr = SocketAddrV4::new(ip_address.unwrap(), port);
         let listener = tokio::net::TcpListener::bind(listen_addr).await?;
-        log_info!("listening on: tcp://{}", listen_addr);
+        let bound_addr = listener.local_addr()?;
+        log_info!("listening on: tcp://{}", bound_addr);
+
+        // Nothing waits on this signal when no status report is scheduled, for
+        // example with no API key. The send error is expected in that case.
+        let _ = bound.send(bound_addr.port());
 
         // Convert to tokio listener - this lets us use accept_async
         // let listener = tokio::net::TcpListener::from_std(listener)?;
@@ -203,12 +288,19 @@ impl DICOMServer {
         let permissive_mode = self.config.permissive_mode == "yes";
         let caller_policy = match &self.app_handle {
             Some(_) if permissive_mode => CallerPolicy::AcceptAny,
-            Some(app) => CallerPolicy::AcceptRegistered(
-                store::pacs_cache::load_cached_services(app)
-                    .into_iter()
-                    .map(|svc| svc.ae_title)
-                    .collect(),
-            ),
+            Some(app) => {
+                let refresh_app = app.clone();
+                let refresh_throttle = self.refresh_throttle.clone();
+                CallerPolicy::AcceptRegistered {
+                    allowed: store::pacs_cache::load_cached_services(app)
+                        .into_iter()
+                        .map(|svc| svc.ae_title)
+                        .collect(),
+                    on_reject: Some(Arc::new(move |calling_ae_title: &str| {
+                        refresh_after_rejection(&refresh_app, &refresh_throttle, calling_ae_title);
+                    })),
+                }
+            }
             None => CallerPolicy::AcceptAny,
         };
 
@@ -248,6 +340,10 @@ impl DICOMServer {
             .whatever_context("could not establish association")?;
 
         log_info!("New association from {}", association.client_ae_title());
+
+        // Study UIDs for which a calling AE conflict was already logged on this
+        // association, so a multi-instance study logs its conflict once.
+        let mut calling_ae_conflicts_logged: HashSet<String> = HashSet::new();
 
         // Send message to JavaScript
         if let Some(app_handle) = &self.app_handle {
@@ -649,17 +745,35 @@ impl DICOMServer {
 
                                             log_info!("Stored {}", file_path.display());
 
-                                            if let Err(err) = Metadata::update_study_metadata_json(
+                                            let calling_ae_title =
+                                                association.client_ae_title().trim();
+                                            match Metadata::update_study_metadata_json(
                                                 &self.database,
                                                 out_dir,
                                                 &obj,
+                                                calling_ae_title,
                                             )
                                             .await
                                             {
-                                                log_error!(
-                                                    "Failed to update study metadata: {}",
-                                                    err
-                                                );
+                                                Ok(Some(stored_calling_ae_title)) => {
+                                                    if calling_ae_conflicts_logged
+                                                        .insert(study_uid.clone())
+                                                    {
+                                                        log_warn!(
+                                                            "Study {:?} was first stored from calling AE {:?}; keeping that title and ignoring {:?}",
+                                                            study_uid,
+                                                            stored_calling_ae_title,
+                                                            calling_ae_title
+                                                        );
+                                                    }
+                                                }
+                                                Ok(None) => {}
+                                                Err(err) => {
+                                                    log_error!(
+                                                        "Failed to update study metadata: {}",
+                                                        err
+                                                    );
+                                                }
                                             }
 
                                             let file_obj = obj.with_exact_meta(file_meta);
@@ -924,9 +1038,10 @@ impl DICOMServer {
 
 #[cfg(test)]
 mod caller_policy_tests {
-    use super::CallerPolicy;
+    use super::{CallerPolicy, RejectHook};
     use dicom_ul::association::server::AccessControl;
     use dicom_ul::pdu::AssociationRJServiceUserReason;
+    use std::sync::{Arc, Mutex};
 
     fn check(policy: &CallerPolicy, calling: &str) -> Result<(), AssociationRJServiceUserReason> {
         policy.check_access("BOUNCE", calling, "BOUNCE", None)
@@ -941,7 +1056,10 @@ mod caller_policy_tests {
 
     #[test]
     fn empty_registered_list_rejects_every_caller() {
-        let policy = CallerPolicy::AcceptRegistered(Vec::new());
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: Vec::new(),
+            on_reject: None,
+        };
         let err = check(&policy, "MODALITY1").expect_err("expected rejection");
         assert!(matches!(
             err,
@@ -951,15 +1069,20 @@ mod caller_policy_tests {
 
     #[test]
     fn registered_caller_is_admitted() {
-        let policy =
-            CallerPolicy::AcceptRegistered(vec!["MODALITY1".to_string(), "PACS_A".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1".to_string(), "PACS_A".to_string()],
+            on_reject: None,
+        };
         assert!(check(&policy, "MODALITY1").is_ok());
         assert!(check(&policy, "PACS_A").is_ok());
     }
 
     #[test]
     fn unregistered_caller_is_rejected_even_when_others_registered() {
-        let policy = CallerPolicy::AcceptRegistered(vec!["MODALITY1".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1".to_string()],
+            on_reject: None,
+        };
         let err = check(&policy, "ROGUE").expect_err("expected rejection");
         assert!(matches!(
             err,
@@ -971,15 +1094,73 @@ mod caller_policy_tests {
     fn ae_titles_are_compared_after_trimming_whitespace() {
         // DICOM AE titles are 16-byte space-padded on the wire; comparison
         // must tolerate trailing whitespace on either side of the equality.
-        let policy = CallerPolicy::AcceptRegistered(vec!["MODALITY1   ".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1   ".to_string()],
+            on_reject: None,
+        };
         assert!(check(&policy, "MODALITY1").is_ok());
         assert!(check(&policy, "MODALITY1     ").is_ok());
     }
 
     #[test]
     fn ae_title_comparison_is_case_sensitive() {
-        let policy = CallerPolicy::AcceptRegistered(vec!["MODALITY1".to_string()]);
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed: vec!["MODALITY1".to_string()],
+            on_reject: None,
+        };
         assert!(check(&policy, "modality1").is_err());
+    }
+
+    /// Builds a policy whose rejection hook records each AE title it receives.
+    fn policy_with_recorder(allowed: Vec<String>) -> (CallerPolicy, Arc<Mutex<Vec<String>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&calls);
+        let hook: RejectHook = Arc::new(move |calling: &str| {
+            sink.lock()
+                .expect("reject recorder lock")
+                .push(calling.to_string());
+        });
+        let policy = CallerPolicy::AcceptRegistered {
+            allowed,
+            on_reject: Some(hook),
+        };
+        (policy, calls)
+    }
+
+    #[test]
+    fn rejection_hook_fires_once_per_rejection_with_the_trimmed_title() {
+        let (policy, calls) = policy_with_recorder(vec!["MODALITY1".to_string()]);
+
+        assert!(check(&policy, "  ROGUE  ").is_err());
+        assert_eq!(
+            *calls.lock().expect("reject recorder lock"),
+            vec!["ROGUE".to_string()]
+        );
+
+        assert!(check(&policy, "ROGUE").is_err());
+        assert_eq!(calls.lock().expect("reject recorder lock").len(), 2);
+    }
+
+    #[test]
+    fn rejection_hook_fires_when_no_pacs_is_cached() {
+        // An empty list is the state after a failed startup refresh, or before
+        // any PACS has been configured. The hook must still fire there, because
+        // a refresh is what recovers the list.
+        let (policy, calls) = policy_with_recorder(Vec::new());
+
+        assert!(check(&policy, "MODALITY1").is_err());
+        assert_eq!(
+            *calls.lock().expect("reject recorder lock"),
+            vec!["MODALITY1".to_string()]
+        );
+    }
+
+    #[test]
+    fn admitted_caller_does_not_fire_the_rejection_hook() {
+        let (policy, calls) = policy_with_recorder(vec!["MODALITY1".to_string()]);
+
+        assert!(check(&policy, "MODALITY1").is_ok());
+        assert!(calls.lock().expect("reject recorder lock").is_empty());
     }
 }
 

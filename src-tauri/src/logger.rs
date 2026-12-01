@@ -25,7 +25,9 @@ pub struct LogtailConfig {
     pub enable: bool,
     pub source_token: String,
     pub endpoint: String,
-    pub app_name: String,
+    /// Non-secret site identifier (see `store::config::log_site_id`). Never
+    /// put the API key here: every record is readable in Better Stack.
+    pub site_id: String,
     pub hostname: String,
 }
 
@@ -67,7 +69,7 @@ pub fn logtail_dispatch() -> tauri_plugin_log::fern::Dispatch {
 
 /// Spawn the background task that drains the channel and POSTs batches to
 /// Better Stack. Call inside `.setup()` once `Config::load` has supplied the
-/// API key (used as `app_name`) and the `send_logs` enable flag.
+/// site ID and the `send_logs` enable flag.
 ///
 /// Idempotent: subsequent calls only refresh the enable flag.
 pub fn start_logtail_sender(config: LogtailConfig) {
@@ -188,16 +190,16 @@ async fn run_logtail_sender(
     }
 }
 
-async fn send_logs_batch(client: &Client, config: &LogtailConfig, logs: &[LogMessage]) {
-    let payload: Vec<serde_json::Value> = logs
-        .iter()
+/// Build the JSON records POSTed to Better Stack for one batch.
+fn build_payload(config: &LogtailConfig, logs: &[LogMessage]) -> Vec<serde_json::Value> {
+    logs.iter()
         .map(|entry| {
             json!({
                 "dt": entry.timestamp,
                 "level": entry.level,
                 "message": entry.message,
                 "context": {
-                    "app": config.app_name,
+                    "app": config.site_id,
                     "hostname": config.hostname,
                     "module": entry.module,
                     "file": entry.file,
@@ -205,7 +207,11 @@ async fn send_logs_batch(client: &Client, config: &LogtailConfig, logs: &[LogMes
                 }
             })
         })
-        .collect();
+        .collect()
+}
+
+async fn send_logs_batch(client: &Client, config: &LogtailConfig, logs: &[LogMessage]) {
+    let payload = build_payload(config, logs);
 
     let response = client
         .post(&config.endpoint)
@@ -285,4 +291,44 @@ macro_rules! log_error_with_context {
     ($message:expr, $context:expr) => {
         $crate::logger::log_with_context(log::Level::Error, $message, $context);
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::config::log_site_id;
+
+    const API_KEY: &str = "aura_au_bounce_user_S3cr3tT0kenValue123_production";
+
+    fn sample_logs() -> Vec<LogMessage> {
+        vec![LogMessage {
+            level: "info".to_string(),
+            message: "Database initialized successfully".to_string(),
+            timestamp: "2026-12-01T00:00:00Z".to_string(),
+            module: Some("bounce".to_string()),
+            file: Some("src/main.rs".to_string()),
+            line: Some(1),
+        }]
+    }
+
+    #[test]
+    fn shipped_payload_never_contains_api_key() {
+        let config = LogtailConfig {
+            enable: true,
+            source_token: "ingest".to_string(),
+            endpoint: "https://example.invalid".to_string(),
+            site_id: log_site_id(API_KEY),
+            hostname: "host".to_string(),
+        };
+
+        let body = serde_json::to_string(&build_payload(&config, &sample_logs()))
+            .expect("payload serializes");
+
+        assert!(!body.contains(API_KEY), "payload contains the API key");
+        assert!(
+            !body.contains("S3cr3tT0kenValue123"),
+            "payload contains the key's token segment"
+        );
+        assert!(body.contains(&format!("\"app\":\"{}\"", config.site_id)));
+    }
 }

@@ -1,4 +1,21 @@
 use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// `Debug` stand-in for a field that may hold patient-identifying data.
+///
+/// Logs at Info and above are shipped off-site when remote logging is on, so
+/// patient name, ID, birth date and accession number must never reach a log
+/// line. This prints only whether the field was set.
+pub(crate) struct Redacted<'a>(pub(crate) &'a Option<String>);
+
+impl fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(_) => f.write_str("<redacted>"),
+            None => f.write_str("None"),
+        }
+    }
+}
 
 /// PACS connection details provided by Aurabox for each query.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -13,7 +30,7 @@ pub struct PacsService {
 /// Populated fields act as match keys; `None` fields are omitted from the
 /// query identifier (the PACS will not filter on them but may still return
 /// the corresponding tag values as return keys).
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct QueryFilters {
     pub patient_name: Option<String>,
     pub patient_id: Option<String>,
@@ -21,6 +38,20 @@ pub struct QueryFilters {
     pub accession_number: Option<String>,
     pub modality: Option<String>,
     pub study_instance_uid: Option<String>,
+}
+
+/// Patient fields are redacted so filters can be logged safely.
+impl fmt::Debug for QueryFilters {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("QueryFilters")
+            .field("patient_name", &Redacted(&self.patient_name))
+            .field("patient_id", &Redacted(&self.patient_id))
+            .field("study_date", &self.study_date)
+            .field("accession_number", &Redacted(&self.accession_number))
+            .field("modality", &self.modality)
+            .field("study_instance_uid", &self.study_instance_uid)
+            .finish()
+    }
 }
 
 /// A single pending query request fetched from Aurabox.
@@ -180,7 +211,7 @@ pub struct RetrieveFailedPayload {
 /// All fields are optional. Omitting a field means "no filter on this
 /// attribute" (return all values). Field values follow DICOM wildcard
 /// conventions: `*` = any sequence, `?` = single character.
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct FindStudyRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patient_name: Option<String>,
@@ -199,6 +230,22 @@ pub struct FindStudyRequest {
     /// Maximum results to return. Capped by Aura at 200.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+}
+
+/// Patient fields are redacted so the request can be logged safely.
+impl fmt::Debug for FindStudyRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FindStudyRequest")
+            .field("patient_name", &Redacted(&self.patient_name))
+            .field("patient_id", &Redacted(&self.patient_id))
+            .field("study_date", &self.study_date)
+            .field("accession_number", &Redacted(&self.accession_number))
+            .field("modality", &self.modality)
+            .field("study_instance_uid", &self.study_instance_uid)
+            .field("study_description", &self.study_description)
+            .field("limit", &self.limit)
+            .finish()
+    }
 }
 
 impl FindStudyRequest {
@@ -342,12 +389,24 @@ pub struct WadoSource {
 }
 
 /// A retrieve job entry within the unified jobs payload.
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct RetrieveJob {
     pub id: String,
     pub service: RetrieveService,
     pub study_instance_uid: String,
     pub patient_id: Option<String>,
+}
+
+/// `patient_id` is redacted so the job can be logged safely.
+impl fmt::Debug for RetrieveJob {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RetrieveJob")
+            .field("id", &self.id)
+            .field("service", &self.service)
+            .field("study_instance_uid", &self.study_instance_uid)
+            .field("patient_id", &Redacted(&self.patient_id))
+            .finish()
+    }
 }
 
 /// A send job entry within the unified jobs payload.
@@ -492,4 +551,28 @@ pub struct MoveResolveResponse {
     pub source: WadoSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination: Option<MoveDestination>,
+}
+
+// ---------------------------------------------------------------------------
+// Gateway status report
+//
+// Sent once the DICOM receiver has bound its port. Receiver restarts happen on
+// every settings save, so Aura's copy of this gateway's DICOM config stays
+// current.
+// ---------------------------------------------------------------------------
+
+/// Payload sent to `POST /api/bounce/status`.
+///
+/// `port` is the port the receiver actually bound. It can differ from the
+/// configured port, for example when the configured port is 0. `bind_ip` is
+/// `None` when the receiver listens on all interfaces. The optional fields
+/// serialise as JSON `null` rather than being omitted, because the API contract
+/// lists every field in every request.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct GatewayStatusPayload {
+    pub ae_title: String,
+    pub port: u16,
+    pub bind_ip: Option<String>,
+    pub network_ip: Option<String>,
+    pub version: Option<String>,
 }

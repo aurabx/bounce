@@ -1153,4 +1153,37 @@ mod tests {
 
         scp_handle.await.unwrap();
     }
+
+    // =======================================================================
+    // loggable_identifier_value
+    // =======================================================================
+
+    #[test]
+    fn test_loggable_identifier_value_redacts_patient_tags() {
+        for tag in [
+            tags::PATIENT_NAME,
+            tags::PATIENT_ID,
+            tags::PATIENT_BIRTH_DATE,
+            tags::ACCESSION_NUMBER,
+        ] {
+            assert_eq!(loggable_identifier_value(tag, "DOE^JOHN"), "<redacted>");
+        }
+    }
+
+    #[test]
+    fn test_loggable_identifier_value_empty_patient_tag_is_na() {
+        assert_eq!(loggable_identifier_value(tags::PATIENT_NAME, ""), "n/a");
+    }
+
+    #[test]
+    fn test_loggable_identifier_value_keeps_and_escapes_other_tags() {
+        assert_eq!(
+            loggable_identifier_value(tags::STUDY_DATE, "20240615"),
+            "\"20240615\""
+        );
+        assert_eq!(
+            loggable_identifier_value(tags::STUDY_DESCRIPTION, "a\nb"),
+            "\"a\\nb\""
+        );
+    }
 }

@@ -9,6 +9,7 @@ mod send;
 mod store;
 mod transmitter;
 
+use crate::aura::api_error::connectivity_user_message;
 use crate::aura::aura_api::AuraApi;
 use crate::db::database::Database;
 use crate::db::models::DashboardStats;
@@ -20,7 +21,11 @@ use crate::query::cecho::execute_cecho;
 use crate::query::cfind::execute_cfind;
 use crate::query::models::{CfindResult, DicomService, PacsService, QueryFilters};
 use crate::receiver::server::init_server_state;
-use crate::store::pacs_cache::{load_cached_services, save_cached_services};
+use crate::store::pacs_cache::load_cached_services;
+use crate::store::pacs_refresh::{
+    api_key_configured, refresh_if_idle, refresh_waiting, PacsRefreshGate, RefreshThrottle,
+    REJECTED_CALLER_REFRESH_INTERVAL,
+};
 use crate::transmitter::transmission::{QueueUpload, Transmission};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -98,7 +103,14 @@ async fn verify_connectivity(app: AppHandle) -> Result<String, String> {
         .upload_config()
         .await
         .map(|_| endpoint)
-        .map_err(|e| format!("Could not reach {}: {}", config.get_api_endpoint(), e))
+        .map_err(|e| {
+            log_error!(
+                "Connectivity check against {} failed: {:#}",
+                config.get_api_endpoint(),
+                e
+            );
+            connectivity_user_message(&e, &config.get_api_endpoint())
+        })
 }
 
 #[tauri::command]
@@ -411,22 +423,13 @@ fn list_pacs_services(app: AppHandle) -> Result<Vec<DicomService>, String> {
     Ok(load_cached_services(&app))
 }
 
-/// Fetch the configured PACS services list from Aurabox, persist the
-/// response into the local cache, and return the fresh list. The Refresh
-/// button on the PACS tab and the startup probe both call this; the cache
-/// is only updated on a successful round trip so a transient failure does
-/// not blank the UI.
+/// Fetch the configured PACS services list from Aurabox, update the local
+/// cache, and return the fresh list. The Refresh button on the PACS tab calls
+/// this. The shared refresh only updates the cache on a successful round trip,
+/// so a transient failure does not blank the UI.
 #[tauri::command]
 async fn refresh_pacs_services(app: AppHandle) -> Result<Vec<DicomService>, String> {
-    let api = AuraApi::new(app.clone());
-    let response = api
-        .fetch_services()
-        .await
-        .map_err(|e| format!("Failed to fetch PACS services: {}", e))?;
-
-    save_cached_services(&app, &response.services)?;
-
-    Ok(response.services)
+    refresh_waiting(&app).await
 }
 
 /// Result of a single C-ECHO attempt against a configured PACS.
@@ -575,7 +578,7 @@ fn main() {
                 enable: config.send_logs == "yes",
                 source_token: "rnMSXo4FKewJaKkoLaYjRsvF".to_string(),
                 endpoint: "https://s1489595.ap-sng-8.betterstackdata.com".to_string(),
-                app_name: config.api_key,
+                site_id: store::config::log_site_id(&config.api_key),
                 hostname: gethostname::gethostname().to_string_lossy().to_string(),
             };
 
@@ -585,6 +588,15 @@ fn main() {
 
             // store it in Tauri's managed state
             app.manage(AppState { transmission });
+
+            // One throttle for the whole process, so repeated rejections
+            // from any receiver run share a single refresh window.
+            app.manage(Arc::new(RefreshThrottle::new(
+                REJECTED_CALLER_REFRESH_INTERVAL,
+            )));
+
+            // Serialises PACS refreshes so an older response cannot overwrite a newer one.
+            app.manage(PacsRefreshGate::new());
 
             let app_handle = app.handle().clone();
 
@@ -629,25 +641,12 @@ fn main() {
             let pacs_refresh_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let cfg = Config::load(pacs_refresh_handle.clone());
-                if cfg.api_key.trim().is_empty() {
+                if !api_key_configured(&cfg.api_key) {
                     return;
                 }
 
-                let api = AuraApi::new(pacs_refresh_handle.clone());
-                match api.fetch_services().await {
-                    Ok(resp) => {
-                        if let Err(e) = save_cached_services(&pacs_refresh_handle, &resp.services) {
-                            log_error!("Startup PACS cache refresh: save failed: {}", e);
-                        } else {
-                            log_info!(
-                                "Startup PACS cache refresh: cached {} services",
-                                resp.services.len()
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        log_error!("Startup PACS cache refresh: fetch failed: {}", e);
-                    }
+                if let Err(e) = refresh_if_idle(&pacs_refresh_handle).await {
+                    log_error!("Startup PACS cache refresh failed: {}", e);
                 }
             });
 

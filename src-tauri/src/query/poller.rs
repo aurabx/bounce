@@ -17,7 +17,8 @@ use crate::query::cmove::execute_cmove;
 use crate::query::models::{EchoJob, Job, PacsQueryRequest, RetrieveJob, SendJob};
 use crate::send::worker::execute_send_job;
 use crate::store::config::Config;
-use crate::{load_config, log_error, log_info};
+use crate::store::pacs_refresh::{api_key_configured, refresh_if_idle};
+use crate::{load_config, log_error, log_info, log_warn};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::AppHandle;
@@ -25,6 +26,11 @@ use tokio::sync::{oneshot, Semaphore};
 
 /// Default interval between polls when no queries are active.
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How often the PACS services list is refreshed from Aurabox while the
+/// poller runs. Keeps modalities added in Aurabox accepted without a manual
+/// Refresh.
+const PACS_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Maximum number of outbound C-STORE sends that may run concurrently for a
 /// single Bounce gateway. Caps association count against any individual
@@ -59,6 +65,12 @@ async fn run_poll_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) {
     let api = AuraApi::new(app.clone());
     let send_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_SENDS));
 
+    // The PACS refresh runs on its own clock, so a long C-MOVE inside
+    // `poll_and_execute` cannot delay it. Dropping `_refresh_stop` when this
+    // function returns closes the channel, which stops the refresh task.
+    let (_refresh_stop, refresh_stop_rx) = oneshot::channel::<()>();
+    tauri::async_runtime::spawn(run_pacs_refresh_loop(app.clone(), refresh_stop_rx));
+
     loop {
         tokio::select! {
             _ = &mut shutdown_rx => {
@@ -69,6 +81,36 @@ async fn run_poll_loop(app: AppHandle, mut shutdown_rx: oneshot::Receiver<()>) {
                 poll_and_execute(&app, &api, &send_semaphore).await;
             }
         }
+    }
+}
+
+/// Refresh the PACS services list every [`PACS_REFRESH_INTERVAL`] until
+/// `stop_rx` closes.
+///
+/// The first tick fires at once. A slow refresh skips the ticks it misses, so
+/// it does not run back-to-back refreshes to catch up. The stop signal is seen
+/// between refreshes, so shutdown can wait for one in-flight refresh, which
+/// ends within [`crate::store::pacs_refresh::PACS_FETCH_TIMEOUT`].
+async fn run_pacs_refresh_loop(app: AppHandle, mut stop_rx: oneshot::Receiver<()>) {
+    let mut ticker = tokio::time::interval(PACS_REFRESH_INTERVAL);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            _ = &mut stop_rx => break,
+            _ = ticker.tick() => refresh_periodically(&app).await,
+        }
+    }
+}
+
+/// Run one periodic refresh. Does nothing when no API key is set.
+async fn refresh_periodically(app: &AppHandle) {
+    if !api_key_configured(&load_config(app.clone()).api_key) {
+        return;
+    }
+
+    if let Err(e) = refresh_if_idle(app).await {
+        log_warn!("Query poller: periodic PACS services refresh failed: {}", e);
     }
 }
 
@@ -280,11 +322,12 @@ async fn execute_single_retrieve(api: &AuraApi, config: &Config, retrieve: Retri
             // allows Aura to auto-match the study to the correct patient.
             if let Some(ref patient_id) = retrieve.patient_id {
                 let marker_path = config.resolve_retrieve_marker_path(&retrieve.study_instance_uid);
+                // patient_id stays out of the log: Info lines are shipped
+                // off-site when remote logging is on.
                 log_info!(
-                    "Query poller: writing retrieve marker at {:?} for study {} with patient_id {}",
+                    "Query poller: writing retrieve marker at {:?} for study {}",
                     marker_path,
                     retrieve.study_instance_uid,
-                    patient_id,
                 );
                 if let Err(e) = std::fs::write(&marker_path, patient_id) {
                     log_error!(
@@ -294,9 +337,8 @@ async fn execute_single_retrieve(api: &AuraApi, config: &Config, retrieve: Retri
                     );
                 } else {
                     log_info!(
-                        "Query poller: wrote retrieve marker for study {} with patient_id {}",
+                        "Query poller: wrote retrieve marker for study {}",
                         retrieve.study_instance_uid,
-                        patient_id,
                     );
                 }
             } else {

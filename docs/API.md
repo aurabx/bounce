@@ -553,6 +553,42 @@ const unlisten = await listen<UploadProgress>('upload-progress', (event) => {
 
 ---
 
+### Event: `pacs-services-updated`
+
+**Payload**: `DicomService[]` (the full refreshed list, which replaces the previous one)
+
+Emitted after a successful fetch from Aurabox updates the cached PACS services list. A failed fetch emits nothing and leaves the cache unchanged. If the save to disk fails after a successful fetch, the in-memory list is still updated and the event is still emitted. The refresh then returns the save error.
+
+Refreshes start from these triggers:
+- Startup, when an API key is set.
+- About every 60 seconds while the receiver is running, when an API key is set.
+- A rejected inbound association from an AE title that is not in the cached list. These refreshes are throttled to one attempt every 10 seconds.
+- The Refresh button on the PACS tab (`refresh_pacs_services`).
+
+Refreshes do not overlap. A background refresh (startup, periodic, or rejected caller) is skipped while another refresh is running. The Refresh button waits for the running refresh and then fetches again. Each Aurabox fetch times out after 30 seconds.
+
+**Listen Example**:
+```typescript
+import { listen } from '@tauri-apps/api/event';
+
+interface DicomService {
+  id: string;
+  label: string;
+  ae_title: string;
+  host: string;
+  port: number;
+}
+
+const unlisten = await listen<DicomService[]>('pacs-services-updated', (event) => {
+  setPacsServices(event.payload);
+});
+
+// Cleanup when component unmounts
+unlisten();
+```
+
+---
+
 ## Aurabox REST API
 
 The Bounce backend communicates with Aurabox via REST API for upload coordination.
@@ -651,9 +687,12 @@ Content-Type: application/json
   "mode": "bulk",
   "type": "lift",
   "signature": "asm_abc123def456",
+  "calling_ae_title": "CT01",
   "upload_id": "550e8400-e29b-41d4-a716-446655440000"
 }
 ```
+
+`calling_ae_title` is optional. Bounce sends it when the study's first AE title is 1 to 16 printable ASCII characters with no backslash. Otherwise the key is omitted. Bounce also removes this key from each entry in `studies`, so it appears only at the top level.
 
 **Response** (200 OK):
 ```json

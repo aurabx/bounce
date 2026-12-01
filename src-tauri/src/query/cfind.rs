@@ -63,6 +63,18 @@ pub async fn execute_cfind(
     }
 }
 
+/// Log form of one identifier element value.
+///
+/// Patient-identifying tags show only whether a value was set. Other values
+/// are quoted with `{:?}` so control characters cannot forge log lines.
+pub(crate) fn loggable_identifier_value(tag: Tag, value: &str) -> String {
+    if dimse::is_patient_identifying_tag(tag) {
+        dimse::format_redacted_str(Some(value))
+    } else {
+        format!("{:?}", value)
+    }
+}
+
 /// Inner implementation without timeout wrapper.
 async fn execute_cfind_inner(
     calling_ae: &str,
@@ -141,21 +153,19 @@ async fn execute_cfind_inner(
         .write_dataset_with_ts(&mut identifier_bytes, negotiated_ts)
         .map_err(|e| format!("Failed to serialize C-FIND identifier: {}", e))?;
 
-    // Debug: dump the identifier elements and raw bytes
+    // Dump the identifier elements. Patient values are redacted, and the
+    // raw bytes are not logged because they carry the same values.
     for elem in identifier.iter() {
+        let value = elem.to_str().unwrap_or_default();
         log_info!(
-            "C-FIND identifier tag {:04X},{:04X} VR={:?} value={:?}",
+            "C-FIND identifier tag {:04X},{:04X} VR={:?} value={}",
             elem.tag().group(),
             elem.tag().element(),
             elem.vr(),
-            elem.to_str().unwrap_or_default(),
+            loggable_identifier_value(elem.tag(), &value),
         );
     }
-    log_info!(
-        "C-FIND identifier bytes ({} bytes): {:02X?}",
-        identifier_bytes.len(),
-        &identifier_bytes
-    );
+    log_info!("C-FIND identifier bytes: {}", identifier_bytes.len());
 
     // Build the C-FIND-RQ command object
     let command = build_cfind_command(CFIND_MESSAGE_ID);
@@ -169,15 +179,15 @@ async fn execute_cfind_inner(
             ("query_level", query_level.to_string()),
             (
                 "patient_id",
-                dimse::format_optional_str(filters.patient_id.as_deref()),
+                dimse::format_redacted_str(filters.patient_id.as_deref()),
             ),
             (
                 "patient_name",
-                dimse::format_optional_str(filters.patient_name.as_deref()),
+                dimse::format_redacted_str(filters.patient_name.as_deref()),
             ),
             (
                 "accession_number",
-                dimse::format_optional_str(filters.accession_number.as_deref()),
+                dimse::format_redacted_str(filters.accession_number.as_deref()),
             ),
             (
                 "study_date",
