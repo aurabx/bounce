@@ -36,6 +36,55 @@ fn parse_string(value: &Option<serde_json::Value>, default: &str) -> String {
     }
 }
 
+/// Region code of an API key in the "aura_REGION_bounce_TOKEN" format, or
+/// `None` when the key does not match that format.
+fn region_of_api_key(api_key: &str) -> Option<String> {
+    let parts: Vec<&str> = api_key.split('_').collect();
+    if parts.len() >= 3 && parts[0] == "aura" {
+        return Some(parts[1].to_string());
+    }
+    None
+}
+
+/// Number of hex characters of the SHA-256 digest kept in a log site ID.
+/// 8 characters (32 bits) tell sites apart without being reversible to the
+/// key, which carries far more entropy than the truncated digest.
+const LOG_SITE_HASH_HEX_LEN: usize = 8;
+
+/// Build the non-secret identifier sent with remote log records, in the form
+/// `REGION-HASH` (e.g. `au-3f9a1c2b`).
+///
+/// The API key is a Bearer credential and must never leave the machine in a
+/// log record. Support staff can map an ID back to a site by hashing the keys
+/// they hold. The ID changes when the key is rotated.
+///
+/// Returns `unconfigured` for an empty key. A key without a recognisable
+/// region uses `unknown` as the region. The region is limited to ASCII
+/// alphanumerics so a malformed key cannot leak its contents through it.
+pub fn log_site_id(api_key: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let key = api_key.trim();
+    if key.is_empty() {
+        return "unconfigured".to_string();
+    }
+
+    let region = region_of_api_key(key)
+        .filter(|r| !r.is_empty() && r.len() <= 8 && r.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let digest = Sha256::digest(key.as_bytes());
+    let hash: String = digest
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<String>()
+        .chars()
+        .take(LOG_SITE_HASH_HEX_LEN)
+        .collect();
+
+    format!("{}-{}", region, hash)
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
     pub base_dir: String,
@@ -149,15 +198,7 @@ impl Config {
     ///
     /// Returns None if the API key doesn't match the expected format
     pub fn region_from_api_key(&self) -> Option<String> {
-        let parts: Vec<&str> = self.api_key.split('_').collect();
-
-        // Check if the API key has at least 3 parts (aura_REGION_bounce_TOKEN)
-        if parts.len() >= 3 && parts[0] == "aura" {
-            // Return the second part (index 1) which should be the region code
-            return Some(parts[1].to_string());
-        }
-
-        None
+        region_of_api_key(&self.api_key)
     }
 
     pub fn mode_from_api_key(&self) -> Option<String> {

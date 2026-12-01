@@ -583,7 +583,7 @@ fn main() {
                 enable: config.send_logs == "yes",
                 source_token: "rnMSXo4FKewJaKkoLaYjRsvF".to_string(),
                 endpoint: "https://s1489595.ap-sng-8.betterstackdata.com".to_string(),
-                app_name: config.api_key,
+                site_id: store::config::log_site_id(&config.api_key),
                 hostname: gethostname::gethostname().to_string_lossy().to_string(),
             };
 

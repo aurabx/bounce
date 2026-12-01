@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 - Aurabox API errors no longer contain the raw response body. This also fixes the PACS tab, which could show a full HTML error page. A short escaped preview of the body (up to 1,000 characters) is written to the log instead.
 - Log lines for failed Aurabox requests no longer include the URL query string, and newlines in response bodies can no longer forge extra log lines.
 
+### Security
+
+- Stopped sending the Aurabox API key to Better Stack with remote log records. Each record now carries a non-secret site ID instead, in the form `REGION-HASH` (for example `au-3f9a1c2b`). The hash is the first 8 hex characters of the SHA-256 of the key. Every site that had remote logging turned on should rotate its API key, because earlier versions already sent it.
+
 ## [1.9.5] - 2026-12-01
 
 ### Internal

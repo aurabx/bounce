@@ -47,6 +47,8 @@ tauri-plugin-process = "2"
 tauri-plugin-shell = "2"
 base64 = "0.22.1"
 uuid = { version = "1.15.1", features = ['v4'] }
+# Hashes the API key into the non-secret site ID sent with remote logs.
+sha2 = "0.10"
 tokio-util = "0.7.13"
 tauri-plugin-log = "2"
 log = "0.4"

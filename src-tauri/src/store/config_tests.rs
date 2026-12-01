@@ -433,4 +433,48 @@ mod tests {
 
         assert_eq!(config.get_base_dir(), "/custom/path");
     }
+
+    mod log_site_id {
+        use super::super::super::config::log_site_id;
+
+        const KEY: &str = "aura_au_bounce_user_S3cr3tT0kenValue123_production";
+
+        #[test]
+        fn has_region_prefix_and_short_hash() {
+            let id = log_site_id(KEY);
+            let (region, hash) = id.split_once('-').expect("REGION-HASH format");
+            assert_eq!(region, "au");
+            assert_eq!(hash.len(), 8);
+            assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+
+        #[test]
+        fn never_contains_the_key_or_its_token() {
+            let id = log_site_id(KEY);
+            assert!(!id.contains(KEY));
+            assert!(!id.contains("S3cr3tT0kenValue123"));
+        }
+
+        #[test]
+        fn is_stable_for_one_key_and_differs_between_keys() {
+            assert_eq!(log_site_id(KEY), log_site_id(KEY));
+            assert_ne!(
+                log_site_id(KEY),
+                log_site_id("aura_au_bounce_user_OtherToken456_production")
+            );
+        }
+
+        #[test]
+        fn empty_key_is_unconfigured() {
+            assert_eq!(log_site_id(""), "unconfigured");
+            assert_eq!(log_site_id("   "), "unconfigured");
+        }
+
+        #[test]
+        fn malformed_key_does_not_leak_through_region() {
+            let id = log_site_id("aura_LongSecretLookingValue_x");
+            assert!(id.starts_with("unknown-"), "got {}", id);
+            assert!(log_site_id("notakey").starts_with("unknown-"));
+        }
+    }
 }
