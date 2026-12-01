@@ -127,6 +127,18 @@ mod tests {
         assert_eq!(Metadata::conflicting_calling_ae_title(None, None), None);
     }
 
+    #[test]
+    fn test_conflicting_calling_ae_title_ignores_blank_stored_title() {
+        assert_eq!(
+            Metadata::conflicting_calling_ae_title(Some(""), Some("MR02")),
+            None
+        );
+        assert_eq!(
+            Metadata::conflicting_calling_ae_title(Some("   "), Some("MR02")),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn test_update_study_metadata_keeps_first_calling_ae_title() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -152,5 +164,45 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap();
         assert_eq!(json["studies"][study_uid]["calling_ae_title"], "CT01");
+    }
+
+    #[tokio::test]
+    async fn test_invalid_first_calling_ae_title_is_not_stored_and_later_valid_title_is() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let database = Database::new_for_test(pool).await;
+        let out_dir = tempfile::TempDir::new().unwrap();
+
+        for (index, invalid) in ["CT\\01", "CT\t01"].into_iter().enumerate() {
+            let study_uid = format!("1.2.840.10008.1.2.3.5.{index}");
+            let obj = instance_object(&study_uid, &format!("{study_uid}.1"));
+
+            let first =
+                Metadata::update_study_metadata_json(&database, out_dir.path(), &obj, invalid)
+                    .await
+                    .unwrap();
+            assert_eq!(first, None, "invalid first title must not conflict");
+
+            let stored = database.get_study_by_uid(&study_uid).await.unwrap();
+            assert_eq!(
+                stored.calling_ae_title, None,
+                "invalid title {invalid:?} must not be stored"
+            );
+
+            let json_path = out_dir.path().join(format!("{study_uid}.json"));
+            let json: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(json_path).unwrap()).unwrap();
+            assert!(json["studies"][&study_uid]
+                .get("calling_ae_title")
+                .is_none());
+
+            let second =
+                Metadata::update_study_metadata_json(&database, out_dir.path(), &obj, "MR02")
+                    .await
+                    .unwrap();
+            assert_eq!(second, None, "a stored invalid title cannot conflict");
+
+            let stored = database.get_study_by_uid(&study_uid).await.unwrap();
+            assert_eq!(stored.calling_ae_title.as_deref(), Some("MR02"));
+        }
     }
 }

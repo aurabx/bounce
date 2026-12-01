@@ -110,7 +110,7 @@ impl Database {
                 study_date = COALESCE(excluded.study_date, study_date),
                 study_time = COALESCE(excluded.study_time, study_time),
                 tz_offset = COALESCE(excluded.tz_offset, tz_offset),
-                calling_ae_title = COALESCE(calling_ae_title, excluded.calling_ae_title)
+                calling_ae_title = COALESCE(NULLIF(TRIM(calling_ae_title), ''), excluded.calling_ae_title)
             "#,
         )
             .bind(&new_study.study_uid)

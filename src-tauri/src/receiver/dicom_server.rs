@@ -760,7 +760,7 @@ impl DICOMServer {
                                                         .insert(study_uid.clone())
                                                     {
                                                         log_warn!(
-                                                            "Study {} was first stored from calling AE {:?}; keeping that title and ignoring {:?}",
+                                                            "Study {:?} was first stored from calling AE {:?}; keeping that title and ignoring {:?}",
                                                             study_uid,
                                                             stored_calling_ae_title,
                                                             calling_ae_title

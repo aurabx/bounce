@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests {
-    use crate::aura::aura_api::{build_upload_init_payload, validate_calling_ae_title};
+    use crate::aura::aura_api::{
+        build_upload_init_payload, resolve_recorded_calling_ae_title, validate_calling_ae_title,
+    };
     use serde_json::{json, Value};
 
     fn studies_with_title() -> Value {
@@ -13,6 +15,36 @@ mod tests {
                 "series_count": 1
             }
         })
+    }
+
+    fn studies_without_title() -> Value {
+        json!({
+            "1.2.3": {
+                "study_uid": "1.2.3",
+                "series": {},
+                "images": 2,
+                "series_count": 1
+            }
+        })
+    }
+
+    fn metadata_with_title(title: &str) -> Value {
+        json!({ "studies": { "1.2.3": { "study_uid": "1.2.3", "calling_ae_title": title } } })
+    }
+
+    fn metadata_without_title() -> Value {
+        json!({ "studies": { "1.2.3": { "study_uid": "1.2.3" } } })
+    }
+
+    fn top_level_keys(payload: &Value) -> Vec<String> {
+        let mut keys: Vec<String> = payload
+            .as_object()
+            .expect("payload is a JSON object")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
     }
 
     #[test]
@@ -61,14 +93,77 @@ mod tests {
     }
 
     #[test]
-    fn test_payload_removes_nested_calling_ae_title_from_studies() {
+    fn test_payload_studies_match_input_without_nested_calling_ae_title() {
         let payload =
             build_upload_init_payload(&studies_with_title(), "sig", "upload-1", None, Some("CT01"));
 
-        assert!(payload["studies"]["1.2.3"]
-            .get("calling_ae_title")
-            .is_none());
-        assert_eq!(payload["studies"]["1.2.3"]["study_uid"], "1.2.3");
+        assert_eq!(payload["studies"], studies_without_title());
+    }
+
+    #[test]
+    fn test_payload_top_level_keys_without_patient_id() {
+        let with_title =
+            build_upload_init_payload(&studies_with_title(), "sig", "upload-1", None, Some("CT01"));
+        assert_eq!(
+            top_level_keys(&with_title),
+            vec![
+                "calling_ae_title",
+                "mode",
+                "signature",
+                "studies",
+                "type",
+                "upload_id"
+            ]
+        );
+
+        let without_title =
+            build_upload_init_payload(&studies_with_title(), "sig", "upload-1", None, None);
+        assert_eq!(
+            top_level_keys(&without_title),
+            vec!["mode", "signature", "studies", "type", "upload_id"]
+        );
+    }
+
+    #[test]
+    fn test_payload_top_level_keys_with_patient_id() {
+        let with_title = build_upload_init_payload(
+            &studies_with_title(),
+            "sig",
+            "upload-1",
+            Some("P-123"),
+            Some("CT01"),
+        );
+        assert_eq!(
+            top_level_keys(&with_title),
+            vec![
+                "calling_ae_title",
+                "mode",
+                "patient_id",
+                "signature",
+                "studies",
+                "type",
+                "upload_id"
+            ]
+        );
+
+        let without_title = build_upload_init_payload(
+            &studies_with_title(),
+            "sig",
+            "upload-1",
+            Some("P-123"),
+            None,
+        );
+        assert_eq!(
+            top_level_keys(&without_title),
+            vec![
+                "mode",
+                "patient_id",
+                "signature",
+                "studies",
+                "type",
+                "upload_id"
+            ]
+        );
     }
 
     #[test]
@@ -121,5 +216,63 @@ mod tests {
 
         assert_eq!(payload["patient_id"], "P-123");
         assert_eq!(payload["calling_ae_title"], "CT01");
+    }
+
+    #[test]
+    fn test_resolve_prefers_studies_row_title() {
+        let resolved = resolve_recorded_calling_ae_title(
+            Ok(Some("CT01".to_string())),
+            "1.2.3",
+            &metadata_with_title("MR02"),
+        );
+
+        assert_eq!(resolved.as_deref(), Some("CT01"));
+    }
+
+    #[test]
+    fn test_resolve_uses_metadata_when_row_title_is_null() {
+        let resolved =
+            resolve_recorded_calling_ae_title(Ok(None), "1.2.3", &metadata_with_title("CT01"));
+
+        assert_eq!(resolved.as_deref(), Some("CT01"));
+    }
+
+    #[test]
+    fn test_resolve_uses_metadata_when_there_is_no_row() {
+        let no_row = Err(anyhow::anyhow!("Study not found"));
+        let resolved =
+            resolve_recorded_calling_ae_title(no_row, "1.2.3", &metadata_with_title("CT01"));
+
+        assert_eq!(resolved.as_deref(), Some("CT01"));
+    }
+
+    #[test]
+    fn test_resolve_returns_none_when_neither_has_a_title() {
+        let no_row = Err(anyhow::anyhow!("Study not found"));
+        assert_eq!(
+            resolve_recorded_calling_ae_title(no_row, "1.2.3", &metadata_without_title()),
+            None
+        );
+        assert_eq!(
+            resolve_recorded_calling_ae_title(Ok(None), "1.2.3", &metadata_without_title()),
+            None
+        );
+    }
+
+    #[test]
+    fn test_resolve_treats_blank_titles_as_missing() {
+        let blank_row_falls_back = resolve_recorded_calling_ae_title(
+            Ok(Some("  ".to_string())),
+            "1.2.3",
+            &metadata_with_title("CT01"),
+        );
+        assert_eq!(blank_row_falls_back.as_deref(), Some("CT01"));
+
+        let blank_everywhere = resolve_recorded_calling_ae_title(
+            Ok(Some(String::new())),
+            "1.2.3",
+            &metadata_with_title(""),
+        );
+        assert_eq!(blank_everywhere, None);
     }
 }

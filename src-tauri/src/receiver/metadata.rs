@@ -1,3 +1,4 @@
+use crate::aura::aura_api::validate_calling_ae_title;
 use crate::db::database::Database;
 use crate::db::models::Study;
 use crate::receiver::dicom_server::DICOMServer;
@@ -174,9 +175,19 @@ impl Metadata {
         // Get database from app state
         // let database = app_handle.state::<Database>();
 
-        // An empty AE title is not stored, so it cannot claim a study.
-        let incoming_calling_ae_title =
-            Some(calling_ae_title.trim()).filter(|title| !title.is_empty());
+        // Only a title Aura can use may claim the study. An invalid title is
+        // stored as missing, so a later valid title from another AE still can.
+        let incoming_calling_ae_title = match validate_calling_ae_title(calling_ae_title) {
+            Ok(title) => Some(title),
+            Err(reason) => {
+                log_info!(
+                    "Not storing calling AE title for study {:?}: {}",
+                    study_uid,
+                    reason
+                );
+                None
+            }
+        };
 
         // Create or update a study
         let new_study = Study {
@@ -263,6 +274,7 @@ impl Metadata {
         stored: Option<&str>,
         incoming: Option<&str>,
     ) -> Option<String> {
+        let stored = stored.map(str::trim).filter(|title| !title.is_empty());
         match (stored, incoming) {
             (Some(stored), Some(incoming)) if stored != incoming => Some(stored.to_string()),
             _ => None,

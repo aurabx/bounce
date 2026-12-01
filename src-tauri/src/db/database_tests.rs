@@ -519,6 +519,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_create_or_update_study_replaces_blank_calling_ae_title() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = Database::new_for_test(pool).await;
+
+        let mut blank = create_test_study("1.2.3.blank");
+        blank.calling_ae_title = Some(String::new());
+        db.create_or_update_study(blank).await.unwrap();
+
+        let mut valid = create_test_study("1.2.3.blank");
+        valid.calling_ae_title = Some("CT01".to_string());
+        let stored = db.create_or_update_study(valid).await.unwrap();
+        assert_eq!(stored.calling_ae_title.as_deref(), Some("CT01"));
+    }
+
+    #[tokio::test]
+    async fn test_create_or_update_study_clears_blank_calling_ae_title_when_no_title_arrives() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = Database::new_for_test(pool).await;
+
+        let mut blank = create_test_study("1.2.3.blank.none");
+        blank.calling_ae_title = Some("   ".to_string());
+        db.create_or_update_study(blank).await.unwrap();
+
+        let stored = db
+            .create_or_update_study(create_test_study("1.2.3.blank.none"))
+            .await
+            .unwrap();
+        assert_eq!(stored.calling_ae_title, None);
+    }
+
+    #[tokio::test]
     async fn test_get_studies_paginated_filtered() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         let db = Database::new_for_test(pool).await;

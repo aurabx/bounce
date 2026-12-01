@@ -112,14 +112,14 @@ impl AuraApi {
         match recorded_calling_ae_title.as_deref() {
             None => {
                 log_debug!(
-                    "upload_init: no calling AE title recorded for study {}",
+                    "upload_init: no calling AE title recorded for study {:?}",
                     study_uid
                 );
             }
             Some(raw) => {
                 if let Err(reason) = validate_calling_ae_title(raw) {
                     log_info!(
-                        "upload_init: not sending calling AE title for study {}: {}",
+                        "upload_init: not sending calling AE title for study {:?}: {}",
                         study_uid,
                         reason
                     );
@@ -152,36 +152,29 @@ impl AuraApi {
 
     /// Returns the calling AE title recorded for a study, before validation.
     ///
-    /// The `studies` row is read first. The metadata JSON is the fallback. Both
-    /// hold the same first-seen title, because the row is written before the JSON.
+    /// Reads the `studies` row and hands the result to
+    /// [`resolve_recorded_calling_ae_title`], which picks the title to use.
     async fn recorded_calling_ae_title(
         &self,
         study_uid: &str,
         json_value: &Value,
     ) -> Option<String> {
-        let from_row = match self.app_handle.try_state::<Database>() {
-            Some(database) => match database.get_study_by_uid(study_uid).await {
-                Ok(study) => study.calling_ae_title,
-                Err(err) => {
-                    log_debug!(
-                        "upload_init: no studies row for study {}: {}",
-                        study_uid,
-                        err
-                    );
-                    None
-                }
-            },
-            None => None,
+        let study_row = match self.app_handle.try_state::<Database>() {
+            Some(database) => database
+                .get_study_by_uid(study_uid)
+                .await
+                .map(|study| study.calling_ae_title),
+            None => Err(anyhow::anyhow!("database state is not managed")),
         };
+        if let Err(err) = &study_row {
+            log_debug!(
+                "upload_init: no studies row for study {:?}: {}",
+                study_uid,
+                err
+            );
+        }
 
-        from_row.or_else(|| {
-            json_value
-                .get("studies")
-                .and_then(|studies| studies.get(study_uid))
-                .and_then(|study| study.get(CALLING_AE_TITLE_FIELD))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        })
+        resolve_recorded_calling_ae_title(study_row, study_uid, json_value)
     }
 
     pub async fn upload_save(
@@ -372,6 +365,32 @@ impl AuraApi {
     async fn handle_response(response: Response) -> Result<Value, Error> {
         handle_api_response(response).await
     }
+}
+
+/// Chooses the calling AE title to use for a study.
+///
+/// The `studies` row wins when it holds a non-blank title. Otherwise the metadata
+/// JSON is used. A failed row lookup counts as no row. A blank title counts as
+/// missing in both places.
+pub(crate) fn resolve_recorded_calling_ae_title(
+    study_row: anyhow::Result<Option<String>>,
+    study_uid: &str,
+    json_value: &Value,
+) -> Option<String> {
+    let from_row = study_row
+        .ok()
+        .flatten()
+        .filter(|title| !title.trim().is_empty());
+
+    from_row.or_else(|| {
+        json_value
+            .get("studies")
+            .and_then(|studies| studies.get(study_uid))
+            .and_then(|study| study.get(CALLING_AE_TITLE_FIELD))
+            .and_then(Value::as_str)
+            .filter(|title| !title.trim().is_empty())
+            .map(str::to_string)
+    })
 }
 
 /// Checks a recorded calling AE title against the rules Aura applies.
