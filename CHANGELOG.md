@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Bounce reports its receiver details to Aura once the receiver starts listening: AE title, bound port, bind address, detected LAN address and version.
+
 ### Fixed
 
 - The Settings connectivity check now shows one short message when it fails, such as "Access was refused (HTTP 401). Check the API key is correct…". Before, it could show the whole HTML error page returned by the server.
@@ -12,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - Logs no longer contain patient names, patient IDs, birth dates or accession numbers. These values were logged during C-FIND queries, C-MOVE retrieves and uploads, and were sent to remote logging when it was on. Logs now show only whether each value was set.
 - A failed WADO-RS fetch from Uhura no longer sends the response body to Aurabox in the send-failure report. The report carries only the HTTP status, and the log records only the body length.
 - Bounce now refreshes the PACS list from Aurabox automatically, so newly configured modalities are accepted without clicking Refresh.
+- The receiver no longer crashes at startup when the LAN address cannot be detected. The Network endpoint row shows "unavailable" instead.
 
 ### Security
 

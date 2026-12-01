@@ -189,7 +189,16 @@ impl DICOMServer {
         }
     }
 
-    pub async fn start(&self) -> Result<(), Box<dyn std::error::Error>> {
+    /// Bind the listener and serve associations until the future is dropped.
+    ///
+    /// `bound` receives the port the listener actually bound, which can differ
+    /// from the configured port when that is 0. Dropping it unsent tells the
+    /// caller the receiver never started, for example when the output directory
+    /// cannot be created or the bind fails.
+    pub async fn start(
+        &self,
+        bound: tokio::sync::oneshot::Sender<u16>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let server = Arc::new(self.clone());
         let port = server.config.port;
         let out_dir = server.config.get_base_dir().clone();
@@ -205,7 +214,12 @@ impl DICOMServer {
         // let listen_addr = SocketAddrV4::new(Ipv4Addr::from(0), port);
         let listen_addr = SocketAddrV4::new(ip_address.unwrap(), port);
         let listener = tokio::net::TcpListener::bind(listen_addr).await?;
-        log_info!("listening on: tcp://{}", listen_addr);
+        let bound_addr = listener.local_addr()?;
+        log_info!("listening on: tcp://{}", bound_addr);
+
+        // Nothing waits on this signal when no status report is scheduled, for
+        // example with no API key. The send error is expected in that case.
+        let _ = bound.send(bound_addr.port());
 
         // Convert to tokio listener - this lets us use accept_async
         // let listener = tokio::net::TcpListener::from_std(listener)?;

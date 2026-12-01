@@ -10,13 +10,20 @@
 use crate::aura::api_error::{handle_api_response, handle_api_response_as};
 use crate::log_info;
 use crate::query::models::{
-    CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, MoveResolveRequest,
-    MoveResolveResponse, PendingEchosResponse, PendingJobsResponse, PendingQueriesResponse,
-    QueryFailedPayload, QueryResultsPayload, RetrieveFailedPayload, SendFailedPayload,
-    SendProgressPayload, ServicesResponse,
+    CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, GatewayStatusPayload,
+    MoveResolveRequest, MoveResolveResponse, PendingEchosResponse, PendingJobsResponse,
+    PendingQueriesResponse, QueryFailedPayload, QueryResultsPayload, RetrieveFailedPayload,
+    SendFailedPayload, SendProgressPayload, ServicesResponse,
 };
 use reqwest::Client;
 use serde_json::Value;
+use std::time::Duration;
+
+/// How long a gateway status request may take before it is abandoned.
+///
+/// Only the status request uses this limit. Other Aura calls keep their
+/// existing behaviour.
+const GATEWAY_STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// HTTP client for query-related Aurabox API endpoints.
 ///
@@ -449,6 +456,39 @@ impl QueryApiClient {
         );
 
         Ok(parsed)
+    }
+
+    /// Report this gateway's DICOM receiver configuration to Aura.
+    ///
+    /// Calls `POST {base_url}/api/bounce/status`. A 2xx JSON response counts
+    /// as success. An older Aura answers 404 because it does not serve this
+    /// route yet, and that case gets its own error text. Other failures go
+    /// through the shared response handler, so the response body never
+    /// reaches the error text. The request gives up after
+    /// [`GATEWAY_STATUS_TIMEOUT`].
+    pub async fn report_status(&self, payload: &GatewayStatusPayload) -> anyhow::Result<()> {
+        let url = format!("{}/api/bounce/status", self.base_url);
+
+        let response = self
+            .client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .json(payload)
+            .timeout(GATEWAY_STATUS_TIMEOUT)
+            .send()
+            .await?;
+
+        let status = response.status();
+        if status.as_u16() == 404 {
+            return Err(anyhow::anyhow!(
+                "this Aura does not support /api/bounce/status yet (HTTP 404)"
+            ));
+        }
+
+        handle_api_response(response).await?;
+        Ok(())
     }
 
     async fn handle_response(response: reqwest::Response) -> anyhow::Result<Value> {
