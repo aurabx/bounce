@@ -497,8 +497,9 @@ pub struct MoveResolveResponse {
 // ---------------------------------------------------------------------------
 // Gateway status report
 //
-// Sent when the DICOM receiver starts. Receiver restarts happen on every
-// settings save, so Aura's copy of this gateway's DICOM config stays current.
+// Sent once the DICOM receiver has bound its port. Receiver restarts happen on
+// every settings save, so Aura's copy of this gateway's DICOM config stays
+// current.
 // ---------------------------------------------------------------------------
 
 /// Payload sent to `POST /api/bounce/status`.

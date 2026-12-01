@@ -88,11 +88,25 @@ pub(crate) fn gateway_status_skip_reason(config: &Config) -> Option<&'static str
     None
 }
 
+/// Wait for the receiver's bind signal. Returns `true` when the port was bound.
+///
+/// Returns `false` when the sender was dropped first. That happens when the
+/// bind fails, or when the receiver shuts down before it binds.
+pub(crate) async fn receiver_bound(bound: oneshot::Receiver<()>) -> bool {
+    bound.await.is_ok()
+}
+
 /// Report the receiver's DICOM config to Aura on a background task.
 ///
-/// Startup never waits on this call. A failure is logged as a warning and
-/// never stops the receiver.
-fn spawn_gateway_status_report(app: AppHandle, config: &Config, network_ip: Option<IpAddr>) {
+/// The report waits until the receiver has bound its port, so a receiver that
+/// never starts never reports. Startup never waits on this call. A failure is
+/// logged as a warning and never stops the receiver.
+fn spawn_gateway_status_report(
+    app: AppHandle,
+    config: &Config,
+    network_ip: Option<IpAddr>,
+    bound: oneshot::Receiver<()>,
+) {
     if let Some(reason) = gateway_status_skip_reason(config) {
         log_info!("Skipping gateway status report to Aura: {}", reason);
         return;
@@ -100,6 +114,11 @@ fn spawn_gateway_status_report(app: AppHandle, config: &Config, network_ip: Opti
 
     let payload = build_gateway_status_payload(config, network_ip);
     tokio::spawn(async move {
+        if !receiver_bound(bound).await {
+            log_info!("Skipping gateway status report to Aura: the receiver did not start");
+            return;
+        }
+
         match AuraApi::new(app).report_status(&payload).await {
             Ok(()) => {
                 log_info!(
@@ -166,9 +185,10 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     };
     log_info!("local IP address: {:?}", local_ip);
 
-    // Called before the receiver task below moves `config`. The report runs on
-    // its own task, so startup does not wait for Aura.
-    spawn_gateway_status_report(app.clone(), &config, local_ip);
+    // Created before the receiver task below moves `config`. The report task
+    // waits on `bound_rx`, so the report goes out only after the port is bound.
+    let (bound_tx, bound_rx) = oneshot::channel::<()>();
+    spawn_gateway_status_report(app.clone(), &config, local_ip, bound_rx);
 
     // Spawn server in a background task. Clone the handle so the outer
     // function can still acquire a fresh `app.state(...)` after the move
@@ -210,7 +230,7 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
         // Wrap the server task in a select to handle shutdown
         tokio::select! {
-            result = dicom_server.start() => {
+            result = dicom_server.start(bound_tx) => {
                 if let Err(err) = result {
                     log_error!("Dicom server error: {:?}", err);
                     emit_or_log(&app, "log", format!("Server error: {}", err));

@@ -3,7 +3,7 @@ mod tests {
     use crate::db::database::Database;
     use crate::receiver::dicom_server::DICOMServer;
     use crate::receiver::server::{
-        build_gateway_status_payload, gateway_status_skip_reason, normalise_bind_ip,
+        build_gateway_status_payload, gateway_status_skip_reason, normalise_bind_ip, receiver_bound,
     };
     use crate::store::config::Config;
     use dicom::core::{DataElement, VR};
@@ -243,5 +243,72 @@ mod tests {
     fn test_gateway_status_skip_reason_none_for_linked_gateway() {
         let config = status_test_config("aura_au_bounce_TOKEN", "0.0.0.0");
         assert_eq!(gateway_status_skip_reason(&config), None);
+    }
+
+    #[tokio::test]
+    async fn test_receiver_bound_true_when_bind_signal_sent() {
+        let (bound_tx, bound_rx) = tokio::sync::oneshot::channel::<()>();
+        bound_tx.send(()).unwrap();
+        assert!(receiver_bound(bound_rx).await);
+    }
+
+    #[tokio::test]
+    async fn test_receiver_bound_false_when_sender_dropped() {
+        let (bound_tx, bound_rx) = tokio::sync::oneshot::channel::<()>();
+        drop(bound_tx);
+        assert!(!receiver_bound(bound_rx).await);
+    }
+
+    #[tokio::test]
+    async fn test_dicom_server_start_drops_bind_signal_when_output_dir_fails() {
+        let temp_dir = TempDir::new().unwrap();
+        // A regular file in place of the parent directory makes create_dir_all
+        // fail, so start() returns before it tries to bind.
+        let blocker = temp_dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").unwrap();
+        let config = Config {
+            base_dir: blocker.join("child").to_string_lossy().to_string(),
+            ..status_test_config("aura_au_bounce_TOKEN", "127.0.0.1")
+        };
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = Database::new_for_test(pool).await;
+        let server = DICOMServer::new_for_test(config, db);
+        let (bound_tx, bound_rx) = tokio::sync::oneshot::channel::<()>();
+
+        assert!(server.start(bound_tx).await.is_err());
+        assert!(!receiver_bound(bound_rx).await);
+    }
+
+    #[tokio::test]
+    async fn test_dicom_server_start_signals_bound_after_port_bind() {
+        let temp_dir = TempDir::new().unwrap();
+        // Port 0 asks the OS for a free loopback port, as test_cecho_handling does.
+        let config = Config {
+            base_dir: temp_dir.path().to_string_lossy().to_string(),
+            port: 0,
+            ..status_test_config("aura_au_bounce_TOKEN", "127.0.0.1")
+        };
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let db = Database::new_for_test(pool).await;
+        let server = DICOMServer::new_for_test(config, db);
+        let (bound_tx, bound_rx) = tokio::sync::oneshot::channel::<()>();
+
+        // start() serves until it is dropped, so race it against the bind signal.
+        // The timeout turns a missing signal into a failure instead of a hang.
+        tokio::select! {
+            result = server.start(bound_tx) => {
+                panic!("start() returned before binding: {:?}", result.err());
+            }
+            bound = tokio::time::timeout(
+                tokio::time::Duration::from_secs(5),
+                receiver_bound(bound_rx),
+            ) => {
+                assert!(
+                    matches!(bound, Ok(true)),
+                    "bind signal should fire once the port is bound, got {:?}",
+                    bound
+                );
+            }
+        }
     }
 }
