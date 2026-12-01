@@ -84,4 +84,30 @@ mod tests {
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0], vec![0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0xFF]);
     }
+
+    // WADO-RS failures: the error text is forwarded to Aurabox, so it must
+    // carry the status and never the response body.
+    #[tokio::test]
+    async fn test_fetch_study_error_omits_response_body() {
+        use crate::send::uhura_client::UhuraClient;
+
+        let mut server = mockito::Server::new_async().await;
+        let _m = server
+            .mock("GET", "/studies/1.2.3")
+            .with_status(500)
+            .with_body("Patient DOE^JOHN PID-SECRET not found")
+            .create_async()
+            .await;
+
+        let err = UhuraClient::new()
+            .fetch_study(server.url().as_str(), "/studies/1.2.3", "jwt")
+            .await
+            .expect_err("a 500 must be an error");
+        let msg = err.to_string();
+
+        assert!(msg.contains("HTTP 500"), "got: {}", msg);
+        assert!(msg.contains("/studies/1.2.3"), "got: {}", msg);
+        assert!(!msg.contains("DOE^JOHN"), "got: {}", msg);
+        assert!(!msg.contains("PID-SECRET"), "got: {}", msg);
+    }
 }

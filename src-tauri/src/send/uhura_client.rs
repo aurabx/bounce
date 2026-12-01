@@ -10,7 +10,8 @@
 //! is a complete DICOM file (preamble + magic + meta + dataset) so we can
 //! defer to `dicom-rs` for parsing each part.
 
-use crate::log_info;
+use crate::aura::api_error::{log_preview, loggable_url};
+use crate::{log_error, log_info};
 use dicom::object::{FileDicomObject, InMemDicomObject};
 use std::io::Cursor;
 
@@ -45,7 +46,11 @@ impl UhuraClient {
     ) -> anyhow::Result<Vec<FileDicomObject<InMemDicomObject>>> {
         let url = format!("{}{}", base_url.trim_end_matches('/'), study_path);
 
-        log_info!("WADO-RS: GET {}", url);
+        let log_url = reqwest::Url::parse(&url)
+            .map(|parsed| loggable_url(&parsed))
+            .unwrap_or_else(|_| "<unparseable WADO-RS URL>".to_string());
+
+        log_info!("WADO-RS: GET {}", log_url);
 
         let response = self
             .client
@@ -57,12 +62,20 @@ impl UhuraClient {
 
         if !response.status().is_success() {
             let status = response.status();
+            // The error text is forwarded to Aurabox via `post_send_failed`,
+            // so it carries only the status. The body may hold patient data
+            // and goes to the log as a capped, escaped preview.
             let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "WADO-RS GET {} failed: HTTP {} - {}",
-                url,
+            log_error!(
+                "WADO-RS GET {} failed with status {}. Response body: {}",
+                log_url,
                 status,
-                body,
+                log_preview(&body),
+            );
+            return Err(anyhow::anyhow!(
+                "WADO-RS GET {} failed: HTTP {}",
+                log_url,
+                status,
             ));
         }
 
@@ -87,7 +100,7 @@ impl UhuraClient {
         log_info!(
             "WADO-RS: received {} multipart parts from {}",
             parts.len(),
-            url
+            log_url
         );
 
         let mut instances = Vec::with_capacity(parts.len());

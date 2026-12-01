@@ -84,12 +84,10 @@ impl AuraApi {
 
         let patient_id = fs::read_to_string(&retrieve_marker_path).ok();
 
-        if let Some(ref pid) = patient_id {
-            log_info!(
-                "upload_init: found retrieve marker for study {}, patient_id={}",
-                study_uid,
-                pid,
-            );
+        if patient_id.is_some() {
+            // The patient_id value stays out of the log: Info lines are
+            // shipped off-site when remote logging is on.
+            log_info!("upload_init: found retrieve marker for study {}", study_uid,);
         } else {
             log_info!(
                 "upload_init: no retrieve marker found for study {}",
