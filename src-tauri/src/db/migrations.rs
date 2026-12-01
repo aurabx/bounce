@@ -79,6 +79,10 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     .await?;
     add_column_if_missing(pool, "ALTER TABLE studies ADD COLUMN last_error TEXT").await?;
 
+    // AE title of the modality that first sent the study. Written once per
+    // study and never overwritten; see `Database::create_or_update_study`.
+    add_column_if_missing(pool, "ALTER TABLE studies ADD COLUMN calling_ae_title TEXT").await?;
+
     // Index supporting the retry scheduler's "due for retry" query.
     sqlx::query(
         r#"

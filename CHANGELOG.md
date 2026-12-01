@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Bounce reports its receiver details to Aura once the receiver starts listening: AE title, bound port, bind address, detected LAN address and version.
+- Bounce sends the calling AE title with each study upload, so Aura can show which modality sent the study. A study keeps the first AE title it arrived with.
 
 ### Fixed
 

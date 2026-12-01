@@ -92,8 +92,9 @@ impl Database {
                 study_uid, study_description, institution_name, institution_address,
                 patient_id, other_patient_ids, accession_no, patient_name,
                 issuer_of_patient_id, patient_birth_date, patient_sex,
-                referring_physician_name, study_date, study_time, tz_offset
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                referring_physician_name, study_date, study_time, tz_offset,
+                calling_ae_title
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(study_uid) DO UPDATE SET
                 study_description = COALESCE(excluded.study_description, study_description),
                 institution_name = COALESCE(excluded.institution_name, institution_name),
@@ -108,7 +109,8 @@ impl Database {
                 referring_physician_name = COALESCE(excluded.referring_physician_name, referring_physician_name),
                 study_date = COALESCE(excluded.study_date, study_date),
                 study_time = COALESCE(excluded.study_time, study_time),
-                tz_offset = COALESCE(excluded.tz_offset, tz_offset)
+                tz_offset = COALESCE(excluded.tz_offset, tz_offset),
+                calling_ae_title = COALESCE(NULLIF(TRIM(calling_ae_title), ''), excluded.calling_ae_title)
             "#,
         )
             .bind(&new_study.study_uid)
@@ -126,6 +128,7 @@ impl Database {
             .bind(&new_study.study_date)
             .bind(&new_study.study_time)
             .bind(&new_study.tz_offset)
+            .bind(&new_study.calling_ae_title)
             .execute(&mut *tx)
             .await?;
 

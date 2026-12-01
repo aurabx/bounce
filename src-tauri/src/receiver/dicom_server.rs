@@ -18,6 +18,7 @@ use dicom_ul::pdu::{AssociationRJServiceUserReason, UserIdentity};
 use dicom_ul::{pdu::PDataValueType, Pdu};
 use receiver::enums::{ABSTRACT_SYNTAXES, STUDY_ROOT_FIND, STUDY_ROOT_MOVE};
 use snafu::{OptionExt, Report, ResultExt, Whatever};
+use std::collections::HashSet;
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::PathBuf;
@@ -339,6 +340,10 @@ impl DICOMServer {
             .whatever_context("could not establish association")?;
 
         log_info!("New association from {}", association.client_ae_title());
+
+        // Study UIDs for which a calling AE conflict was already logged on this
+        // association, so a multi-instance study logs its conflict once.
+        let mut calling_ae_conflicts_logged: HashSet<String> = HashSet::new();
 
         // Send message to JavaScript
         if let Some(app_handle) = &self.app_handle {
@@ -740,17 +745,35 @@ impl DICOMServer {
 
                                             log_info!("Stored {}", file_path.display());
 
-                                            if let Err(err) = Metadata::update_study_metadata_json(
+                                            let calling_ae_title =
+                                                association.client_ae_title().trim();
+                                            match Metadata::update_study_metadata_json(
                                                 &self.database,
                                                 out_dir,
                                                 &obj,
+                                                calling_ae_title,
                                             )
                                             .await
                                             {
-                                                log_error!(
-                                                    "Failed to update study metadata: {}",
-                                                    err
-                                                );
+                                                Ok(Some(stored_calling_ae_title)) => {
+                                                    if calling_ae_conflicts_logged
+                                                        .insert(study_uid.clone())
+                                                    {
+                                                        log_warn!(
+                                                            "Study {:?} was first stored from calling AE {:?}; keeping that title and ignoring {:?}",
+                                                            study_uid,
+                                                            stored_calling_ae_title,
+                                                            calling_ae_title
+                                                        );
+                                                    }
+                                                }
+                                                Ok(None) => {}
+                                                Err(err) => {
+                                                    log_error!(
+                                                        "Failed to update study metadata: {}",
+                                                        err
+                                                    );
+                                                }
                                             }
 
                                             let file_obj = obj.with_exact_meta(file_meta);
