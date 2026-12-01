@@ -7,7 +7,7 @@
 //! The main [`super::aura_api::AuraApi`] delegates to this client, resolving
 //! the `base_url` and `api_key` from the Tauri config store.
 
-use crate::aura::api_error::handle_api_response;
+use crate::aura::api_error::{handle_api_response, handle_api_response_as};
 use crate::log_info;
 use crate::query::models::{
     CfindResult, EchoFailedPayload, FindStudiesResponse, FindStudyRequest, MoveResolveRequest,
@@ -70,20 +70,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch services: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: ServicesResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!("Failed to parse services response: {}. Raw: {}", e, body,)
-        })?;
+        let parsed: ServicesResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch services: {}", e))?;
 
         Ok(parsed)
     }
@@ -103,24 +92,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch pending queries: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: PendingQueriesResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse pending queries response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: PendingQueriesResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch pending queries: {}", e))?;
 
         Ok(parsed)
     }
@@ -189,24 +163,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch pending jobs: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: PendingJobsResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse pending jobs response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: PendingJobsResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch pending jobs: {}", e))?;
 
         Ok(parsed)
     }
@@ -357,24 +316,9 @@ impl QueryApiClient {
             .send()
             .await?;
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to fetch pending echos: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: PendingEchosResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse pending echos response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: PendingEchosResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch pending echos: {}", e))?;
 
         Ok(parsed)
     }
@@ -455,23 +399,9 @@ impl QueryApiClient {
             return Ok(MoveResolveOutcome::DestinationUnknown);
         }
 
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!(
-                "Failed to resolve move: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: MoveResolveResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse move/resolve response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: MoveResolveResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to resolve move: {}", e))?;
 
         Ok(MoveResolveOutcome::Resolved(parsed))
     }
@@ -508,29 +438,9 @@ impl QueryApiClient {
             url
         );
 
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            log_info!(
-                "Aura query: non-success response body from {} => {}",
-                url,
-                body,
-            );
-            return Err(anyhow::anyhow!(
-                "Failed to query Aura studies: HTTP {} - {}",
-                status,
-                body,
-            ));
-        }
-
-        let body = response.text().await?;
-        let parsed: FindStudiesResponse = serde_json::from_str(&body).map_err(|e| {
-            anyhow::anyhow!(
-                "Failed to parse find studies response: {}. Raw: {}",
-                e,
-                body,
-            )
-        })?;
+        let parsed: FindStudiesResponse = handle_api_response_as(response)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to query Aura studies: {}", e))?;
 
         log_info!(
             "Aura query: parsed {} studies from {}",

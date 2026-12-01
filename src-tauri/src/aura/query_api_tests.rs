@@ -103,6 +103,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_fetch_services_html_error_body_not_in_error() {
+        let mut server = mockito::Server::new_async().await;
+        let mock = server
+            .mock("GET", "/api/bounce/queries/services")
+            .with_status(500)
+            .with_header("content-type", "text/html")
+            .with_body("<!DOCTYPE html><html><body>Vite manifest not found</body></html>")
+            .create_async()
+            .await;
+
+        let client = make_client(&server.url());
+        let err = client.fetch_services().await.unwrap_err().to_string();
+        assert!(err.contains("500"), "Error should mention 500: {}", err);
+        assert!(
+            !err.contains("DOCTYPE"),
+            "Error should not contain the body: {}",
+            err
+        );
+
+        mock.assert_async().await;
+    }
+
+    #[tokio::test]
     async fn test_fetch_services_server_error() {
         let mut server = mockito::Server::new_async().await;
         let mock = server
