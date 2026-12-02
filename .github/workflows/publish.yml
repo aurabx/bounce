@@ -42,6 +42,41 @@ jobs:
             exit 1
           fi
 
+      # The release body is the CHANGELOG.md section for this version: the
+      # lines between "## [X.Y.Z]" and the next "## [" heading. A missing or
+      # empty section fails the run here, before any platform build starts.
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Collects the section, then prints it without leading or trailing
+          # blank lines. "index(...) == 1" is a literal prefix match, so the
+          # dots in the version are not treated as regex wildcards.
+          awk -v heading="## [$VERSION]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found {
+              lines[++n] = $0
+              if ($0 ~ /[^[:space:]]/) { if (!first) first = n; last = n }
+            }
+            END { for (i = first; first && i <= last; i++) print lines[i] }
+          ' CHANGELOG.md > release-notes.md
+
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "CHANGELOG.md has no notes under '## [$VERSION]'. Add them before tagging." >&2
+            exit 1
+          fi
+
+          cat release-notes.md
+
+      - name: Stash release notes
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
       - name: Get or create release
         id: get_or_create_release
         env:
@@ -52,23 +87,40 @@ jobs:
           # Check if a draft release with this tag already exists
           RELEASES=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
             "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100")
-          
+
           RELEASE_ID=$(echo "$RELEASES" | jq -r ".[] | select(.draft == true and .tag_name == \"$TAG_NAME\") | .id")
-          
+
           # If no release exists, create one
           if [ -z "$RELEASE_ID" ]; then
             echo "Creating a new draft release..."
+            PAYLOAD=$(jq -n \
+              --arg tag "$TAG_NAME" \
+              --arg name "Aurabox Bounce v$VERSION" \
+              --rawfile body release-notes.md \
+              '{tag_name: $tag, name: $name, body: $body, draft: true}')
             RESPONSE=$(curl -s -X POST \
               -H "Authorization: token $GITHUB_TOKEN" \
               -H "Content-Type: application/json" \
-              -d "{\"tag_name\":\"$TAG_NAME\", \"name\":\"Aurabox Bounce v$VERSION\", \"body\":\"See the assets to download this version and install.\", \"draft\":true}" \
+              -d "$PAYLOAD" \
               "https://api.github.com/repos/${{ github.repository }}/releases")
-          
+
             RELEASE_ID=$(echo "$RESPONSE" | jq -r ".id")
             UPLOAD_URL=$(echo "$RESPONSE" | jq -r ".upload_url")
           else
             echo "Using existing draft release with ID: $RELEASE_ID"
             UPLOAD_URL=$(echo "$RELEASES" | jq -r ".[] | select(.id == $RELEASE_ID) | .upload_url")
+            # Refresh the body so a re-run picks up changelog edits.
+            jq -n --rawfile body release-notes.md '{body: $body}' \
+              | curl -s -f -X PATCH \
+                  -H "Authorization: token $GITHUB_TOKEN" \
+                  -H "Content-Type: application/json" \
+                  -d @- \
+                  "https://api.github.com/repos/${{ github.repository }}/releases/$RELEASE_ID" > /dev/null
+          fi
+
+          if [ -z "$RELEASE_ID" ] || [ "$RELEASE_ID" = "null" ]; then
+            echo "Could not create or find the draft release for $TAG_NAME." >&2
+            exit 1
           fi
           
           echo "release_id=$RELEASE_ID" >> $GITHUB_OUTPUT
@@ -161,7 +213,6 @@ jobs:
           tagName: ${{ needs.check-or-create-release.outputs.tag_name }}
           releaseName: "Aurabox Bounce v__VERSION__"
           releaseId: ${{ needs.check-or-create-release.outputs.release_id }}
-          releaseBody: "See the assets to download this version and install."
           releaseDraft: true
           prerelease: false
           # tauri-action's built-in latest.json is unreliable for multi-platform
@@ -307,3 +358,31 @@ jobs:
 
           cat latest.json
           gh release upload "$TAG" latest.json#latest.json --clobber --repo "$REPO"
+
+      - name: Download release notes
+        uses: actions/download-artifact@v7
+        with:
+          name: release-notes
+          path: notes
+
+      # Runs last, so the release only becomes public once every platform
+      # asset and latest.json are uploaded. The updater reads
+      # releases/latest/download/latest.json, which only resolves for a
+      # published release. Manual (workflow_dispatch) runs refresh the notes
+      # but leave the release as a draft.
+      - name: Set release notes and publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check-or-create-release.outputs.tag_name }}
+          REPO: ${{ github.repository }}
+          IS_TAG_PUSH: ${{ github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_TAG_PUSH" = "true" ]; then
+            gh release edit "$TAG" --repo "$REPO" \
+              --notes-file notes/release-notes.md --draft=false --latest
+            echo "Published release $TAG."
+          else
+            gh release edit "$TAG" --repo "$REPO" --notes-file notes/release-notes.md
+            echo "Manual run: release $TAG left as a draft."
+          fi

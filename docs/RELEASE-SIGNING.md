@@ -9,6 +9,14 @@ Releases are built and published by
 [`.github/workflows/publish.yml`](../.github/workflows/publish.yml).
 That workflow consumes the GitHub repository secrets described below.
 
+The release notes come from the `CHANGELOG.md` section for the tagged
+version, such as `## [1.10.0] - 2026-12-02`. The run fails before any
+build starts if that section is missing or empty. When a `v*` tag push
+has built every platform and uploaded `latest.json`, the workflow
+publishes the release and marks it as latest. Running installs see the
+update at that point. A manual (`workflow_dispatch`) run fills in the
+notes but leaves the release as a draft.
+
 ## Table of Contents
 
 - [Required Secrets](#required-secrets)

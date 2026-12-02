@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Internal
+
+- The release workflow now copies the version's `CHANGELOG.md` section into the GitHub release notes. It fails before building if that section is missing or empty.
+- The release workflow now publishes the release once every platform build and `latest.json` are uploaded. Before, it left a draft to publish by hand. Manual workflow runs still leave a draft.
+
 ## [1.10.0] - 2026-12-02
 
 ### Added
