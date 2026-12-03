@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import { Input } from "@/app/components/ui/input";
 import { Label } from "@/app/components/ui/label";
 import { Button } from "@/app/components/ui/button";
@@ -24,19 +23,22 @@ export default function ApiKeyInput(props: {
     config: { help?: string | null; label: string; key: string },
     settings?: { [p: string]: any } | undefined | null,
     value: any,
-    onChange: (e: any) => void
+    onChange: (e: any) => void,
+    editing: boolean,
+    onEditingChange: (editing: boolean) => void,
+    busy: boolean,
 }) {
     const hasExistingKey = props.settings?._has_api_key === true;
-    const [editing, setEditing] = useState(false);
+    const { editing } = props;
     const showInput = !hasExistingKey || editing;
 
     const cancelEdit = () => {
-        setEditing(false);
+        props.onEditingChange(false);
         props.onChange({ target: { value: '' } });
     };
 
     const startEdit = () => {
-        setEditing(true);
+        props.onEditingChange(true);
     };
 
     return (
@@ -71,9 +73,15 @@ export default function ApiKeyInput(props: {
                 )}
                 {hasExistingKey && (
                     editing ? (
-                        <Button type="button" variant="outline" onClick={cancelEdit}>
-                            Cancel
-                        </Button>
+                        <>
+                            <Button type="button" variant="outline" onClick={cancelEdit}>
+                                Cancel
+                            </Button>
+                            {/* Submits the enclosing form, the same as Enter and the form's bottom Save. */}
+                            <Button type="submit" disabled={props.busy}>
+                                Save
+                            </Button>
+                        </>
                     ) : (
                         <Button type="button" variant="outline" onClick={startEdit}>
                             Change API Key

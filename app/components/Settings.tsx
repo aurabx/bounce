@@ -60,6 +60,8 @@ export default function Settings() {
     const [env, setEnv] = useState<string|null>(null);
     const [savedCustomDomain, setSavedCustomDomain] = useState<string>('');
     const [domainError, setDomainError] = useState<string | null>(null);
+    // Held here, not in ApiKeyInput, so save() can leave edit mode once the key persists.
+    const [apiKeyEditing, setApiKeyEditing] = useState<boolean>(false);
     const [autoUpdate, setAutoUpdate] = useState<string>('no');
     const [autoUpdateStart, setAutoUpdateStart] = useState<string>('0');
     const [autoUpdateEnd, setAutoUpdateEnd] = useState<string>('0');
@@ -148,6 +150,10 @@ export default function Settings() {
             api_key: '',
             _has_api_key: !!persistedKey && persistedKey.length > 0,
         }));
+
+        // The key is persisted at this point, so leave edit mode now. This
+        // runs whether or not the connectivity check below passes.
+        setApiKeyEditing(false);
 
         // Verify connectivity using the now-persisted key. Result lands in
         // Redux so the dashboard's status card updates too.
@@ -380,6 +386,9 @@ export default function Settings() {
                                                     onSuffixClick={field.config.suffix_button ? (e: MouseEvent) => suffixClick(e, field.config.key) : () => null}
                                                     value={settings && settings[field.config.key] ? settings[field.config.key] : ''}
                                                     onChange={(e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setField(field.config.key, e.target.value)}
+                                                    editing={apiKeyEditing}
+                                                    onEditingChange={setApiKeyEditing}
+                                                    busy={verifying}
                                                 />
                                             </div>
                                         )
