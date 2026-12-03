@@ -442,7 +442,7 @@ Base URL of a non-default Aurabox server, such as staging. Leave it empty to use
 - It must not contain a query string or fragment. A path is allowed.
 - Surrounding spaces and a trailing slash are removed.
 
-The connectivity check on save reports an invalid value. Bounce does not fall back to production when the value is invalid, so requests fail until it is fixed.
+The Settings UI will not save an invalid value. Bounce also checks the value before every request to Aurabox. If `store.json` holds an invalid value, Bounce sends no requests at all, and the connectivity check reports why. It never falls back to the production server.
 
 **Example**:
 ```json

@@ -105,7 +105,7 @@ pub(crate) fn build_gateway_status_payload(
 ///
 /// An empty API key means the gateway is not linked to Aura, which is the same
 /// gate the query poller uses. A key that does not name a region gives no base
-/// URL, and `Config::get_api_endpoint` panics on that, so it is skipped too.
+/// URL, so it is skipped too.
 pub(crate) fn gateway_status_skip_reason(config: &Config) -> Option<&'static str> {
     if config.api_key.is_empty() {
         return Some("no API key configured");
@@ -119,8 +119,8 @@ pub(crate) fn gateway_status_skip_reason(config: &Config) -> Option<&'static str
 /// Build the client for the gateway status report from one config snapshot.
 ///
 /// Returns `None` when the report must not be sent, and logs why. The skip
-/// rules run before `get_api_endpoint`, so that call never sees a key without a
-/// region.
+/// rules run before `get_api_endpoint`, and an invalid custom domain also
+/// skips the report.
 pub(crate) fn gateway_status_client(config: &Config) -> Option<QueryApiClient> {
     if let Some(reason) = gateway_status_skip_reason(config) {
         log_info!("Skipping gateway status report to Aura: {}", reason);
@@ -130,10 +130,13 @@ pub(crate) fn gateway_status_client(config: &Config) -> Option<QueryApiClient> {
         log_warn!("Skipping gateway status report to Aura: {}", reason);
         return None;
     }
-    Some(QueryApiClient::new(
-        config.get_api_endpoint(),
-        config.api_key.clone(),
-    ))
+    match config.get_api_endpoint() {
+        Ok(endpoint) => Some(QueryApiClient::new(endpoint, config.api_key.clone())),
+        Err(e) => {
+            log_warn!("Skipping gateway status report to Aura: {}", e);
+            None
+        }
+    }
 }
 
 /// Install `next` as the gateway status task handle and abort the task it replaces.
@@ -282,7 +285,7 @@ pub async fn start(app: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
            "value": network_endpoint
         },{
            "label": "Connected to",
-           "value": config.get_api_endpoint()
+           "value": config.get_api_endpoint().unwrap_or_else(|e| format!("Not connected: {}", e))
         },{
            "label": "AE Title",
            "value": config.ae_title

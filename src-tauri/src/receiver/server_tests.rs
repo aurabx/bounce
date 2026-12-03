@@ -317,6 +317,15 @@ mod tests {
     }
 
     #[test]
+    fn test_gateway_status_client_none_for_plain_http_custom_domain() {
+        let config = Config {
+            custom_domain: "http://staging.example.com".to_string(),
+            ..status_test_config("aura_au_bounce_TOKEN", "0.0.0.0")
+        };
+        assert!(gateway_status_client(&config).is_none());
+    }
+
+    #[test]
     fn test_gateway_status_client_some_for_linked_gateway() {
         let config = status_test_config("aura_au_bounce_TOKEN", "0.0.0.0");
         assert!(gateway_status_client(&config).is_some());

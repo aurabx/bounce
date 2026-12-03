@@ -228,7 +228,7 @@ mod tests {
             custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
+        let endpoint = config.get_api_endpoint().unwrap();
         assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
@@ -251,7 +251,7 @@ mod tests {
             custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
+        let endpoint = config.get_api_endpoint().unwrap();
         assert_eq!(endpoint, "https://us.aurabox.app");
     }
 
@@ -276,7 +276,7 @@ mod tests {
 
         // Environment suffixes no longer pick a host. Without a custom domain
         // a staging key goes to the region's production server.
-        let endpoint = config.get_api_endpoint();
+        let endpoint = config.get_api_endpoint().unwrap();
         assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
@@ -299,7 +299,7 @@ mod tests {
             custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
+        let endpoint = config.get_api_endpoint().unwrap();
         assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
@@ -322,7 +322,7 @@ mod tests {
             custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
+        let endpoint = config.get_api_endpoint().unwrap();
         assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
@@ -537,7 +537,7 @@ mod tests {
             "aura_au_bounce_user_TOKEN_staging",
             "https://staging.example.com",
         );
-        assert_eq!(config.get_api_endpoint(), "https://staging.example.com");
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://staging.example.com");
     }
 
     #[test]
@@ -546,7 +546,7 @@ mod tests {
             "aura_au_bounce_user_TOKEN_production",
             "  https://staging.example.com/  ",
         );
-        assert_eq!(config.get_api_endpoint(), "https://staging.example.com");
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://staging.example.com");
     }
 
     #[test]
@@ -555,21 +555,47 @@ mod tests {
             "aura_au_bounce_user_TOKEN_production",
             "https://example.com/aura/",
         );
-        assert_eq!(config.get_api_endpoint(), "https://example.com/aura");
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://example.com/aura");
     }
 
     #[test]
     fn test_get_api_endpoint_whitespace_custom_domain_uses_default() {
         let config = custom_domain_config("aura_au_bounce_user_TOKEN_production", "   ");
-        assert_eq!(config.get_api_endpoint(), "https://au.aurabox.app");
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://au.aurabox.app");
     }
 
     #[test]
-    fn test_get_api_endpoint_invalid_custom_domain_is_not_replaced_by_production() {
-        // A bad value must fail at request time, not quietly send data to
-        // the production server.
+    fn test_get_api_endpoint_rejects_invalid_custom_domain() {
+        // No fallback to production: callers send nothing on error.
         let config = custom_domain_config("aura_au_bounce_user_TOKEN_staging", "not a url");
-        assert_eq!(config.get_api_endpoint(), "not a url");
+        assert!(config.get_api_endpoint().is_err());
+    }
+
+    #[test]
+    fn test_get_api_endpoint_rejects_plain_http_custom_domain() {
+        // The API key is a Bearer token and must never go over plain HTTP,
+        // even when store.json is edited by hand.
+        let config = custom_domain_config(
+            "aura_au_bounce_user_TOKEN_staging",
+            "http://staging.example.com",
+        );
+        let err = config.get_api_endpoint().unwrap_err();
+        assert!(err.contains("https://"), "{}", err);
+    }
+
+    #[test]
+    fn test_get_api_endpoint_errors_without_region_or_custom_domain() {
+        let config = custom_domain_config("not_a_key", "");
+        assert!(config.get_api_endpoint().is_err());
+    }
+
+    #[test]
+    fn test_get_api_endpoint_custom_domain_works_without_region() {
+        let config = custom_domain_config("not_a_key", "https://staging.example.com");
+        assert_eq!(
+            config.get_api_endpoint().unwrap(),
+            "https://staging.example.com"
+        );
     }
 
     #[test]

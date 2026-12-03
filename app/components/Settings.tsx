@@ -25,6 +25,26 @@ const hourOptions: { [hour: string]: string } = Object.fromEntries(
     ])
 );
 
+/**
+ * Check a Custom Aurabox domain value before it is saved. Mirrors
+ * `validate_custom_domain` in the backend, which checks again before every
+ * request. Returns an error message, or null when the value is empty or valid.
+ */
+const customDomainError = (raw: string): string | null => {
+    const value = raw.trim();
+    if (value.length === 0) return null;
+    let url: URL;
+    try {
+        url = new URL(value);
+    } catch {
+        return `"${value}" is not a valid URL. Use a full base URL such as https://example.com.`;
+    }
+    if (url.protocol !== 'https:') return `"${value}" must start with https://.`;
+    if (!url.hostname) return `"${value}" has no host name.`;
+    if (url.search || url.hash) return `"${value}" must not contain a query string or fragment.`;
+    return null;
+};
+
 const deriveEnv = (apiKey: string | null | undefined): string | null => {
     if (!apiKey) return null;
     const parts = apiKey.split('_');
@@ -39,6 +59,7 @@ export default function Settings() {
     const [saved, setSaved] = useState<boolean>(false);
     const [env, setEnv] = useState<string|null>(null);
     const [savedCustomDomain, setSavedCustomDomain] = useState<string>('');
+    const [domainError, setDomainError] = useState<string | null>(null);
     const [autoUpdate, setAutoUpdate] = useState<string>('no');
     const [autoUpdateStart, setAutoUpdateStart] = useState<string>('0');
     const [autoUpdateEnd, setAutoUpdateEnd] = useState<string>('0');
@@ -63,6 +84,13 @@ export default function Settings() {
     const save = async (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
 
+        // Stop before anything is persisted or the receiver is restarted.
+        const invalidDomain = customDomainError((settings?.custom_domain ?? '').toString());
+        setDomainError(invalidDomain);
+        if (invalidDomain) {
+            return;
+        }
+
         let store =  await load('store.json', { autoSave: false, defaults: {} });
 
         for (const fieldKey of fieldKeys) {
@@ -78,8 +106,6 @@ export default function Settings() {
                 continue;
             }
             if (fieldKey === 'custom_domain') {
-                // The backend validates the value during the connectivity
-                // check below, so an invalid URL is reported there.
                 await store.set('custom_domain', (settings?.custom_domain ?? '').toString().trim());
                 continue;
             }
@@ -303,6 +329,12 @@ export default function Settings() {
             {saved && <Alert variant="default" className="bg-green-50 text-green-800 border-green-200">
                 <AlertTitle>Success</AlertTitle>
                 <AlertDescription>Settings saved and connectivity verified.</AlertDescription>
+            </Alert>}
+            {domainError && <Alert variant="destructive">
+                <AlertTitle>Settings not saved</AlertTitle>
+                <AlertDescription className="break-words">
+                    Custom Aurabox domain {domainError}
+                </AlertDescription>
             </Alert>}
             {verifyError && <Alert variant="destructive">
                 <AlertTitle>Connectivity check failed</AlertTitle>

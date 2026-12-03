@@ -278,21 +278,22 @@ impl Config {
 
     /// Base URL of the Aurabox API this gateway talks to.
     ///
-    /// A filled custom domain wins, with any trailing slash removed. It is
-    /// used as written even when it fails `validate_custom_domain`, so a bad
-    /// value makes requests fail loudly instead of reaching production.
+    /// A filled custom domain wins once it passes `validate_custom_domain`.
     /// Otherwise the region in the API key picks `https://{region}.aurabox.app`.
     ///
-    /// Panics when there is no custom domain and the key names no region.
-    /// Callers check `region_from_api_key` first.
-    pub fn get_api_endpoint(&self) -> String {
-        let custom = self.custom_domain.trim();
-        if !custom.is_empty() {
-            return custom.trim_end_matches('/').to_string();
+    /// Returns an error, and never a fallback URL, when the custom domain is
+    /// invalid or the key names no region. Every request carries the API key
+    /// as a Bearer token, so callers must not send a request on error: that
+    /// keeps the key off plain HTTP and keeps staging data out of production.
+    pub fn get_api_endpoint(&self) -> Result<String, String> {
+        if let Some(url) = validate_custom_domain(&self.custom_domain)? {
+            return Ok(url);
         }
 
-        let region = self.region_from_api_key().unwrap();
-        format!("https://{}.aurabox.app", region)
+        let region = self
+            .region_from_api_key()
+            .ok_or_else(|| "API key does not name a region, so no Aurabox URL is available.".to_string())?;
+        Ok(format!("https://{}.aurabox.app", region))
     }
 
     pub fn resolve_study_path(&self, study_uid: &str) -> PathBuf {

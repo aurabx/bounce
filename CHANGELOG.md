@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Settings has a new **Custom Aurabox domain** field. Paste the base URL of another Aurabox server, such as staging, to send data there. Leave it blank to use the default Aurabox server. The value must start with `https://`, and the connectivity check reports an invalid value. Settings shows a warning while a custom domain is set.
+- Settings has a new **Custom Aurabox domain** field. Paste the base URL of another Aurabox server, such as staging, to send data there. Leave it blank to use the default Aurabox server. The value must start with `https://`. Settings will not save an invalid value, and Bounce sends no requests while `store.json` holds one. Settings shows a warning while a custom domain is set.
 
 ### Changed
 

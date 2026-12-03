@@ -37,15 +37,18 @@ impl AuraApi {
     ///
     /// This resolves the base URL and API key from the Tauri Store so the
     /// underlying client can be constructed without a Tauri dependency.
-    fn query_client(&self) -> QueryApiClient {
+    ///
+    /// Fails, so no request is sent, when the Aurabox URL is invalid.
+    fn query_client(&self) -> anyhow::Result<QueryApiClient> {
         let config = load_config(self.app_handle.clone());
-        QueryApiClient::new(config.get_api_endpoint(), config.api_key)
+        let endpoint = config.get_api_endpoint().map_err(anyhow::Error::msg)?;
+        Ok(QueryApiClient::new(endpoint, config.api_key))
     }
 
     pub async fn upload_config(&self) -> anyhow::Result<Value> {
         let config = load_config(self.app_handle.clone());
 
-        let url = format!("{}/api/bounce/config", config.get_api_endpoint());
+        let url = format!("{}/api/bounce/config", config.get_api_endpoint().map_err(anyhow::Error::msg)?);
 
         println!("pulling uploader config (url: {})", url);
 
@@ -127,7 +130,7 @@ impl AuraApi {
             }
         }
 
-        let url = format!("{}/api/bounce/upload/init", config.get_api_endpoint());
+        let url = format!("{}/api/bounce/upload/init", config.get_api_endpoint().map_err(anyhow::Error::msg)?);
 
         let payload = build_upload_init_payload(
             studies,
@@ -194,7 +197,7 @@ impl AuraApi {
             _ => "start".to_string(),
         };
 
-        let url = format!("{}/api/bounce/upload/{}", config.get_api_endpoint(), path);
+        let url = format!("{}/api/bounce/upload/{}", config.get_api_endpoint().map_err(anyhow::Error::msg)?, path);
 
         log_info!("upload_save url {}", url);
         log_info!("upload_save assembly_id {}", assembly_id);
@@ -226,12 +229,12 @@ impl AuraApi {
 
     /// Fetch pending C-FIND queries from Aurabox for this gateway.
     pub async fn fetch_pending_queries(&self) -> anyhow::Result<PendingQueriesResponse> {
-        self.query_client().fetch_pending_queries().await
+        self.query_client()?.fetch_pending_queries().await
     }
 
     /// Fetch configured DICOM services (remote PACS) from Aurabox.
     pub async fn fetch_services(&self) -> anyhow::Result<ServicesResponse> {
-        self.query_client().fetch_services().await
+        self.query_client()?.fetch_services().await
     }
 
     /// Post C-FIND results back to Aurabox.
@@ -241,7 +244,7 @@ impl AuraApi {
         results: Vec<CfindResult>,
     ) -> anyhow::Result<Value> {
         log_info!("Posting C-FIND results for query {}", query_id);
-        self.query_client()
+        self.query_client()?
             .post_query_results(query_id, results)
             .await
     }
@@ -255,13 +258,13 @@ impl AuraApi {
         &self,
         request: &FindStudyRequest,
     ) -> anyhow::Result<FindStudiesResponse> {
-        self.query_client().find_studies(request).await
+        self.query_client()?.find_studies(request).await
     }
 
     /// Report a C-FIND query failure to Aurabox.
     pub async fn post_query_failed(&self, query_id: &str, error: String) -> anyhow::Result<Value> {
         log_info!("Posting C-FIND failure for query {}", query_id);
-        self.query_client().post_query_failed(query_id, error).await
+        self.query_client()?.post_query_failed(query_id, error).await
     }
 
     // -------------------------------------------------------------------
@@ -272,7 +275,7 @@ impl AuraApi {
 
     /// Fetch all pending jobs (retrieves + sends) for this gateway.
     pub async fn fetch_pending_jobs(&self) -> anyhow::Result<PendingJobsResponse> {
-        self.query_client().fetch_pending_jobs().await
+        self.query_client()?.fetch_pending_jobs().await
     }
 
     // -------------------------------------------------------------------
@@ -286,7 +289,7 @@ impl AuraApi {
         &self,
         request: &MoveResolveRequest,
     ) -> anyhow::Result<MoveResolveOutcome> {
-        self.query_client().resolve_move(request).await
+        self.query_client()?.resolve_move(request).await
     }
 
     // -------------------------------------------------------------------
@@ -296,7 +299,7 @@ impl AuraApi {
     /// Report a C-MOVE retrieve as completed to Aurabox.
     pub async fn post_retrieve_completed(&self, retrieve_id: &str) -> anyhow::Result<Value> {
         log_info!("Posting C-MOVE retrieve completed for {}", retrieve_id);
-        self.query_client()
+        self.query_client()?
             .post_retrieve_completed(retrieve_id)
             .await
     }
@@ -308,7 +311,7 @@ impl AuraApi {
         error: String,
     ) -> anyhow::Result<Value> {
         log_info!("Posting C-MOVE retrieve failure for {}", retrieve_id);
-        self.query_client()
+        self.query_client()?
             .post_retrieve_failed(retrieve_id, error)
             .await
     }
@@ -324,7 +327,7 @@ impl AuraApi {
         instances_sent: u32,
         instance_count: Option<u32>,
     ) -> anyhow::Result<Value> {
-        self.query_client()
+        self.query_client()?
             .post_send_progress(send_id, instances_sent, instance_count)
             .await
     }
@@ -332,13 +335,13 @@ impl AuraApi {
     /// Mark a send as completed.
     pub async fn post_send_completed(&self, send_id: &str) -> anyhow::Result<Value> {
         log_info!("Posting C-STORE send completed for {}", send_id);
-        self.query_client().post_send_completed(send_id).await
+        self.query_client()?.post_send_completed(send_id).await
     }
 
     /// Report a send failure to Aurabox.
     pub async fn post_send_failed(&self, send_id: &str, error: String) -> anyhow::Result<Value> {
         log_info!("Posting C-STORE send failure for {}", send_id);
-        self.query_client().post_send_failed(send_id, error).await
+        self.query_client()?.post_send_failed(send_id, error).await
     }
 
     // -------------------------------------------------------------------
@@ -347,19 +350,19 @@ impl AuraApi {
 
     /// Fetch pending C-ECHO verifications for this gateway.
     pub async fn fetch_pending_echos(&self) -> anyhow::Result<PendingEchosResponse> {
-        self.query_client().fetch_pending_echos().await
+        self.query_client()?.fetch_pending_echos().await
     }
 
     /// Report a C-ECHO as completed to Aurabox.
     pub async fn post_echo_completed(&self, echo_id: &str) -> anyhow::Result<Value> {
         log_info!("Posting C-ECHO completed for {}", echo_id);
-        self.query_client().post_echo_completed(echo_id).await
+        self.query_client()?.post_echo_completed(echo_id).await
     }
 
     /// Report a C-ECHO failure to Aurabox.
     pub async fn post_echo_failed(&self, echo_id: &str, error: String) -> anyhow::Result<Value> {
         log_info!("Posting C-ECHO failure for {}", echo_id);
-        self.query_client().post_echo_failed(echo_id, error).await
+        self.query_client()?.post_echo_failed(echo_id, error).await
     }
 
     async fn handle_response(response: Response) -> Result<Value, Error> {
