@@ -40,6 +40,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let server = DICOMServer::new_for_test(config, db);
@@ -184,6 +185,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         }
     }
 

@@ -36,6 +36,7 @@ The configuration file (`store.json`) is automatically created on first launch w
 ```json
 {
   "api_key": "aura_au_bounce_user_token_production",
+  "custom_domain": "",
   "port": "104",
   "ip_address": "0.0.0.0",
   "ae_title": "BOUNCE",
@@ -420,16 +421,33 @@ aura_eu_bounce_hospital_def456_production
 - `dev` - Development environment
 - `local` - Local development
 
+The environment code only drives the warning banner in Settings and the "Mode" detail on the dashboard. It does not choose a server.
+
 **API Endpoint Resolution**:
 
-The application automatically determines the API endpoint based on the API key:
+| `custom_domain` | Endpoint |
+|-----------------|----------|
+| Empty (default) | `https://{region}.aurabox.app`, for example `https://au.aurabox.app` |
+| Set | The `custom_domain` value, with any trailing slash removed |
 
-| Environment | Endpoint |
-|-------------|----------|
-| production | `https://{region}.aurabox.app` |
-| staging | `https://staging-5em2ouy-pghszvpk65pns.au.platformsh.site` |
-| dev | `https://dev-54ta5gq-pghszvpk65pns.au.platformsh.site` |
-| local | `https://aura.lndo.site` |
+### `custom_domain` (Optional)
+
+**Type**: String  
+**Default**: `""` (empty)
+
+Base URL of a non-default Aurabox server, such as staging. Leave it empty to use the region's production server. In the Settings UI this is the **Custom Aurabox domain** field.
+
+**Rules**:
+- It must start with `https://`, because the API key is sent with every request.
+- It must not contain a query string or fragment. A path is allowed.
+- Surrounding spaces and a trailing slash are removed.
+
+The connectivity check on save reports an invalid value. Bounce does not fall back to production when the value is invalid, so requests fail until it is fixed.
+
+**Example**:
+```json
+"custom_domain": "https://staging.example.com"
+```
 
 ---
 
@@ -552,6 +570,7 @@ Currently, Bounce does not automatically retry failed uploads. Failed uploads mu
 ```json
 {
   "api_key": "aura_au_bounce_dev_token_dev",
+  "custom_domain": "https://<dev base URL>",
   "port": "11112",
   "ip_address": "127.0.0.1",
   "ae_title": "BOUNCE_DEV",
@@ -572,6 +591,7 @@ Currently, Bounce does not automatically retry failed uploads. Failed uploads mu
 ```json
 {
   "api_key": "aura_au_bounce_org_token_staging",
+  "custom_domain": "https://<staging base URL>",
   "port": "104",
   "ip_address": "0.0.0.0",
   "ae_title": "BOUNCE_STAGE",
@@ -583,7 +603,7 @@ Currently, Bounce does not automatically retry failed uploads. Failed uploads mu
 
 **Notes**:
 - Production-like configuration
-- Use staging API endpoint
+- Set `custom_domain` to the staging base URL. Without it, Bounce uses the production server.
 - Enable logging for testing
 
 ### Production Environment

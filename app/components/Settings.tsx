@@ -38,6 +38,7 @@ export default function Settings() {
     const [loaded, setLoaded] = useState<boolean>(false);
     const [saved, setSaved] = useState<boolean>(false);
     const [env, setEnv] = useState<string|null>(null);
+    const [savedCustomDomain, setSavedCustomDomain] = useState<string>('');
     const [autoUpdate, setAutoUpdate] = useState<string>('no');
     const [autoUpdateStart, setAutoUpdateStart] = useState<string>('0');
     const [autoUpdateEnd, setAutoUpdateEnd] = useState<string>('0');
@@ -76,6 +77,12 @@ export default function Settings() {
                 }
                 continue;
             }
+            if (fieldKey === 'custom_domain') {
+                // The backend validates the value during the connectivity
+                // check below, so an invalid URL is reported there.
+                await store.set('custom_domain', (settings?.custom_domain ?? '').toString().trim());
+                continue;
+            }
             await store.set(fieldKey, settings?.[fieldKey] ?? '')
         }
 
@@ -106,6 +113,7 @@ export default function Settings() {
         // one or the existing one, depending on whether the user changed it).
         const persistedKey = (await store.get('api_key')) as string | null;
         setEnv(deriveEnv(persistedKey));
+        setSavedCustomDomain(((await store.get('custom_domain')) as string | null) ?? '');
 
         // Reset the form's API key state: hide any value the user just typed
         // and re-enter masked-display mode now that a key is saved.
@@ -174,6 +182,9 @@ export default function Settings() {
                 data['_has_api_key'] = existing.length > 0;
                 setEnv(deriveEnv(existing));
                 continue;
+            }
+            if (fieldKey === 'custom_domain') {
+                setSavedCustomDomain(typeof val === 'string' ? val : '');
             }
 
             data[fieldKey] = val
@@ -302,6 +313,13 @@ export default function Settings() {
             {env && <Alert variant="destructive">
                 <AlertTitle>Environment Warning</AlertTitle>
                 <AlertDescription>You are connected to the {env} environment.</AlertDescription>
+            </Alert>}
+            {savedCustomDomain && <Alert variant="destructive">
+                <AlertTitle>Custom Aurabox server</AlertTitle>
+                <AlertDescription className="break-words">
+                    Bounce is sending data to {savedCustomDomain}, not the default Aurabox server.
+                    Clear the Custom Aurabox domain field to use the default.
+                </AlertDescription>
             </Alert>}
             {settings?.permissive_mode === 'yes' && <Alert variant="destructive">
                 <AlertTitle>Insecure configuration: permissive mode is on</AlertTitle>

@@ -29,7 +29,7 @@ use crate::store::pacs_refresh::{
 use crate::transmitter::transmission::{QueueUpload, Transmission};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use store::config::Config;
+use store::config::{validate_custom_domain, Config};
 use tauri::{AppHandle, Emitter, Listener, Manager, RunEvent, WindowEvent};
 use tauri_plugin_log::{Target, TargetKind};
 use tokio::sync::Mutex;
@@ -95,6 +95,8 @@ async fn verify_connectivity(app: AppHandle) -> Result<String, String> {
     if config.region_from_api_key().is_none() {
         return Err("API key is malformed (expected aura_<region>_bounce_…).".to_string());
     }
+
+    validate_custom_domain(&config.custom_domain)?;
 
     let endpoint = config.get_api_endpoint();
     let aura_api = AuraApi::new(app);

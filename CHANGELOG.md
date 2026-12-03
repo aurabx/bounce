@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Settings has a new **Custom Aurabox domain** field. Paste the base URL of another Aurabox server, such as staging, to send data there. Leave it blank to use the default Aurabox server. The value must start with `https://`, and the connectivity check reports an invalid value. Settings shows a warning while a custom domain is set.
+
+### Changed
+
+- The `_staging`, `_dev` and `_local` endings of an API key no longer choose a server. Bounce now uses `https://{region}.aurabox.app` unless a custom domain is set.
+
+### Fixed
+
+- Staging and dev API keys no longer fail the connectivity check with "Aurabox had a server error (HTTP 502)". Those keys pointed at old Platform.sh servers that are no longer in use.
+
 ### Internal
 
 - The release workflow now copies the version's `CHANGELOG.md` section into the GitHub release notes. It fails before building if that section is missing or empty.
