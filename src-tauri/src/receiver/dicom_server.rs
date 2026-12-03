@@ -633,10 +633,17 @@ impl DICOMServer {
                                                 self.app_handle
                                             {
                                                 let cfg = load_config(app_handle.clone());
-                                                QueryApiClient::new(
-                                                    cfg.get_api_endpoint(),
-                                                    cfg.api_key,
-                                                )
+                                                match cfg.get_api_endpoint() {
+                                                    Ok(endpoint) => {
+                                                        QueryApiClient::new(endpoint, cfg.api_key)
+                                                    }
+                                                    Err(e) => {
+                                                        log_error!("C-FIND SCP: cannot build API client: {}", e);
+                                                        instance_buffer.clear();
+                                                        pending_command = None;
+                                                        continue;
+                                                    }
+                                                }
                                             } else {
                                                 log_error!("C-FIND SCP: no app handle — cannot build API client");
                                                 instance_buffer.clear();
@@ -666,10 +673,17 @@ impl DICOMServer {
                                                 self.app_handle
                                             {
                                                 let cfg = load_config(app_handle.clone());
-                                                QueryApiClient::new(
-                                                    cfg.get_api_endpoint(),
-                                                    cfg.api_key,
-                                                )
+                                                match cfg.get_api_endpoint() {
+                                                    Ok(endpoint) => {
+                                                        QueryApiClient::new(endpoint, cfg.api_key)
+                                                    }
+                                                    Err(e) => {
+                                                        log_error!("C-MOVE SCP: cannot build API client: {}", e);
+                                                        instance_buffer.clear();
+                                                        pending_command = None;
+                                                        continue;
+                                                    }
+                                                }
                                             } else {
                                                 log_error!("C-MOVE SCP: no app handle — cannot build API client");
                                                 instance_buffer.clear();

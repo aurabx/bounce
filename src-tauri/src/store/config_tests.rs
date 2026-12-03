@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use super::super::config::{api_key_from_value, Config};
+    use super::super::config::{api_key_from_value, validate_custom_domain, Config};
 
     #[test]
     fn test_region_from_api_key_valid() {
@@ -18,6 +18,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let region = config.region_from_api_key();
@@ -40,6 +41,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let region = config.region_from_api_key();
@@ -62,6 +64,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let region = config.region_from_api_key();
@@ -84,6 +87,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let region = config.region_from_api_key();
@@ -106,6 +110,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let mode = config.mode_from_api_key();
@@ -128,6 +133,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let mode = config.mode_from_api_key();
@@ -150,6 +156,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let mode = config.mode_from_api_key();
@@ -172,6 +179,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let mode = config.mode_from_api_key();
@@ -194,6 +202,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let mode = config.mode_from_api_key();
@@ -216,9 +225,10 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
+        let endpoint = config.get_api_endpoint().unwrap();
         assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
@@ -238,9 +248,10 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
+        let endpoint = config.get_api_endpoint().unwrap();
         assert_eq!(endpoint, "https://us.aurabox.app");
     }
 
@@ -260,13 +271,13 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
-        assert_eq!(
-            endpoint,
-            "https://staging-5em2ouy-pghszvpk65pns.au.platformsh.site"
-        );
+        // Environment suffixes no longer pick a host. Without a custom domain
+        // a staging key goes to the region's production server.
+        let endpoint = config.get_api_endpoint().unwrap();
+        assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
     #[test]
@@ -285,13 +296,11 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
-        assert_eq!(
-            endpoint,
-            "https://dev-54ta5gq-pghszvpk65pns.au.platformsh.site"
-        );
+        let endpoint = config.get_api_endpoint().unwrap();
+        assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
     #[test]
@@ -310,10 +319,11 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
-        let endpoint = config.get_api_endpoint();
-        assert_eq!(endpoint, "https://aura.lndo.site");
+        let endpoint = config.get_api_endpoint().unwrap();
+        assert_eq!(endpoint, "https://au.aurabox.app");
     }
 
     #[test]
@@ -332,6 +342,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let study_uid = "1.2.3.4.5".to_string();
@@ -356,6 +367,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let study_uid = "1.2.3.4.5\0\0".to_string();
@@ -381,6 +393,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let study_uid = "1.2.3.4.5".to_string();
@@ -405,6 +418,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let study_uid = "1.2.3.4.5\0".to_string();
@@ -429,6 +443,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         assert_eq!(config.get_base_dir(), "/custom/path");
@@ -495,5 +510,127 @@ mod tests {
             None
         );
         assert_eq!(api_key_from_value(Some(serde_json::Value::Null)), None);
+    }
+
+    fn custom_domain_config(api_key: &str, custom_domain: &str) -> Config {
+        Config {
+            api_key: api_key.to_string(),
+            port: 9090,
+            ip_address: "0.0.0.0".to_string(),
+            ae_title: "BOUNCE".to_string(),
+            base_dir: "./tmp/dicom_storage".to_string(),
+            delete_after_success: "no".to_string(),
+            send_logs: "no".to_string(),
+            permissive_mode: "no".to_string(),
+            max_upload_attempts: 10,
+            retry_base_seconds: 30,
+            retry_cap_seconds: 3600,
+            disk_warn_mb: 2048,
+            disk_critical_mb: 512,
+            custom_domain: custom_domain.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_get_api_endpoint_uses_custom_domain() {
+        let config = custom_domain_config(
+            "aura_au_bounce_user_TOKEN_staging",
+            "https://staging.example.com",
+        );
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://staging.example.com");
+    }
+
+    #[test]
+    fn test_get_api_endpoint_custom_domain_strips_trailing_slash_and_space() {
+        let config = custom_domain_config(
+            "aura_au_bounce_user_TOKEN_production",
+            "  https://staging.example.com/  ",
+        );
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://staging.example.com");
+    }
+
+    #[test]
+    fn test_get_api_endpoint_custom_domain_keeps_path() {
+        let config = custom_domain_config(
+            "aura_au_bounce_user_TOKEN_production",
+            "https://example.com/aura/",
+        );
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://example.com/aura");
+    }
+
+    #[test]
+    fn test_get_api_endpoint_whitespace_custom_domain_uses_default() {
+        let config = custom_domain_config("aura_au_bounce_user_TOKEN_production", "   ");
+        assert_eq!(config.get_api_endpoint().unwrap(), "https://au.aurabox.app");
+    }
+
+    #[test]
+    fn test_get_api_endpoint_rejects_invalid_custom_domain() {
+        // No fallback to production: callers send nothing on error.
+        let config = custom_domain_config("aura_au_bounce_user_TOKEN_staging", "not a url");
+        assert!(config.get_api_endpoint().is_err());
+    }
+
+    #[test]
+    fn test_get_api_endpoint_rejects_plain_http_custom_domain() {
+        // The API key is a Bearer token and must never go over plain HTTP,
+        // even when store.json is edited by hand.
+        let config = custom_domain_config(
+            "aura_au_bounce_user_TOKEN_staging",
+            "http://staging.example.com",
+        );
+        let err = config.get_api_endpoint().unwrap_err();
+        assert!(err.contains("https://"), "{}", err);
+    }
+
+    #[test]
+    fn test_get_api_endpoint_errors_without_region_or_custom_domain() {
+        let config = custom_domain_config("not_a_key", "");
+        assert!(config.get_api_endpoint().is_err());
+    }
+
+    #[test]
+    fn test_get_api_endpoint_custom_domain_works_without_region() {
+        let config = custom_domain_config("not_a_key", "https://staging.example.com");
+        assert_eq!(
+            config.get_api_endpoint().unwrap(),
+            "https://staging.example.com"
+        );
+    }
+
+    #[test]
+    fn test_validate_custom_domain_empty_means_default() {
+        assert_eq!(validate_custom_domain(""), Ok(None));
+        assert_eq!(validate_custom_domain("   "), Ok(None));
+    }
+
+    #[test]
+    fn test_validate_custom_domain_accepts_https_base_url() {
+        assert_eq!(
+            validate_custom_domain(" https://staging.example.com/ "),
+            Ok(Some("https://staging.example.com".to_string()))
+        );
+        assert_eq!(
+            validate_custom_domain("https://example.com:8443/aura"),
+            Ok(Some("https://example.com:8443/aura".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_validate_custom_domain_rejects_http() {
+        let err = validate_custom_domain("http://staging.example.com").unwrap_err();
+        assert!(err.contains("https://"), "{}", err);
+    }
+
+    #[test]
+    fn test_validate_custom_domain_rejects_missing_scheme() {
+        let err = validate_custom_domain("staging.example.com").unwrap_err();
+        assert!(err.contains("not a valid URL"), "{}", err);
+    }
+
+    #[test]
+    fn test_validate_custom_domain_rejects_query_and_fragment() {
+        assert!(validate_custom_domain("https://example.com/?a=1").is_err());
+        assert!(validate_custom_domain("https://example.com/#top").is_err());
     }
 }

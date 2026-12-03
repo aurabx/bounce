@@ -25,6 +25,26 @@ const hourOptions: { [hour: string]: string } = Object.fromEntries(
     ])
 );
 
+/**
+ * Check a Custom Aurabox domain value before it is saved. Mirrors
+ * `validate_custom_domain` in the backend, which checks again before every
+ * request. Returns an error message, or null when the value is empty or valid.
+ */
+const customDomainError = (raw: string): string | null => {
+    const value = raw.trim();
+    if (value.length === 0) return null;
+    let url: URL;
+    try {
+        url = new URL(value);
+    } catch {
+        return `"${value}" is not a valid URL. Use a full base URL such as https://example.com.`;
+    }
+    if (url.protocol !== 'https:') return `"${value}" must start with https://.`;
+    if (!url.hostname) return `"${value}" has no host name.`;
+    if (url.search || url.hash) return `"${value}" must not contain a query string or fragment.`;
+    return null;
+};
+
 const deriveEnv = (apiKey: string | null | undefined): string | null => {
     if (!apiKey) return null;
     const parts = apiKey.split('_');
@@ -38,6 +58,8 @@ export default function Settings() {
     const [loaded, setLoaded] = useState<boolean>(false);
     const [saved, setSaved] = useState<boolean>(false);
     const [env, setEnv] = useState<string|null>(null);
+    const [savedCustomDomain, setSavedCustomDomain] = useState<string>('');
+    const [domainError, setDomainError] = useState<string | null>(null);
     const [autoUpdate, setAutoUpdate] = useState<string>('no');
     const [autoUpdateStart, setAutoUpdateStart] = useState<string>('0');
     const [autoUpdateEnd, setAutoUpdateEnd] = useState<string>('0');
@@ -62,6 +84,13 @@ export default function Settings() {
     const save = async (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
 
+        // Stop before anything is persisted or the receiver is restarted.
+        const invalidDomain = customDomainError((settings?.custom_domain ?? '').toString());
+        setDomainError(invalidDomain);
+        if (invalidDomain) {
+            return;
+        }
+
         let store =  await load('store.json', { autoSave: false, defaults: {} });
 
         for (const fieldKey of fieldKeys) {
@@ -74,6 +103,10 @@ export default function Settings() {
                 if (next.length > 0) {
                     await store.set('api_key', next);
                 }
+                continue;
+            }
+            if (fieldKey === 'custom_domain') {
+                await store.set('custom_domain', (settings?.custom_domain ?? '').toString().trim());
                 continue;
             }
             await store.set(fieldKey, settings?.[fieldKey] ?? '')
@@ -106,6 +139,7 @@ export default function Settings() {
         // one or the existing one, depending on whether the user changed it).
         const persistedKey = (await store.get('api_key')) as string | null;
         setEnv(deriveEnv(persistedKey));
+        setSavedCustomDomain(((await store.get('custom_domain')) as string | null) ?? '');
 
         // Reset the form's API key state: hide any value the user just typed
         // and re-enter masked-display mode now that a key is saved.
@@ -174,6 +208,9 @@ export default function Settings() {
                 data['_has_api_key'] = existing.length > 0;
                 setEnv(deriveEnv(existing));
                 continue;
+            }
+            if (fieldKey === 'custom_domain') {
+                setSavedCustomDomain(typeof val === 'string' ? val : '');
             }
 
             data[fieldKey] = val
@@ -293,6 +330,12 @@ export default function Settings() {
                 <AlertTitle>Success</AlertTitle>
                 <AlertDescription>Settings saved and connectivity verified.</AlertDescription>
             </Alert>}
+            {domainError && <Alert variant="destructive">
+                <AlertTitle>Settings not saved</AlertTitle>
+                <AlertDescription className="break-words">
+                    Custom Aurabox domain {domainError}
+                </AlertDescription>
+            </Alert>}
             {verifyError && <Alert variant="destructive">
                 <AlertTitle>Connectivity check failed</AlertTitle>
                 <AlertDescription className="break-words">
@@ -302,6 +345,13 @@ export default function Settings() {
             {env && <Alert variant="destructive">
                 <AlertTitle>Environment Warning</AlertTitle>
                 <AlertDescription>You are connected to the {env} environment.</AlertDescription>
+            </Alert>}
+            {savedCustomDomain && <Alert variant="destructive">
+                <AlertTitle>Custom Aurabox server</AlertTitle>
+                <AlertDescription className="break-words">
+                    Bounce is sending data to {savedCustomDomain}, not the default Aurabox server.
+                    Clear the Custom Aurabox domain field to use the default.
+                </AlertDescription>
             </Alert>}
             {settings?.permissive_mode === 'yes' && <Alert variant="destructive">
                 <AlertTitle>Insecure configuration: permissive mode is on</AlertTitle>

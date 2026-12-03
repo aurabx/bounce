@@ -46,6 +46,48 @@ fn region_of_api_key(api_key: &str) -> Option<String> {
     None
 }
 
+/// Check a custom Aurabox domain setting.
+///
+/// Returns `Ok(None)` for an empty value, which means the default server.
+/// Returns the normalised base URL, without a trailing slash, for a valid
+/// value. The API key travels as a Bearer token, so only `https` is accepted.
+/// A query string or fragment is rejected because request paths are appended
+/// to the base URL.
+pub fn validate_custom_domain(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    let url = reqwest::Url::parse(trimmed).map_err(|e| {
+        format!(
+            "Custom Aurabox domain \"{}\" is not a valid URL ({}). Use a full base URL such as https://example.com.",
+            trimmed, e
+        )
+    })?;
+
+    if url.scheme() != "https" {
+        return Err(format!(
+            "Custom Aurabox domain \"{}\" must start with https://.",
+            trimmed
+        ));
+    }
+    if url.host_str().map_or(true, str::is_empty) {
+        return Err(format!(
+            "Custom Aurabox domain \"{}\" has no host name.",
+            trimmed
+        ));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(format!(
+            "Custom Aurabox domain \"{}\" must not contain a query string or fragment.",
+            trimmed
+        ));
+    }
+
+    Ok(Some(url.as_str().trim_end_matches('/').to_string()))
+}
+
 /// Number of hex characters of the SHA-256 digest kept in a log site ID.
 /// 8 characters (32 bits) tell sites apart without being reversible to the
 /// key, which carries far more entropy than the truncated digest.
@@ -124,6 +166,9 @@ pub struct Config {
     pub disk_warn_mb: u64,
     /// Free-space threshold (MB) below which new uploads are paused.
     pub disk_critical_mb: u64,
+    /// Base URL of a non-default Aurabox server, such as staging. Empty means
+    /// the region's production server. See `Config::get_api_endpoint`.
+    pub custom_domain: String,
 }
 
 impl Config {
@@ -191,6 +236,8 @@ impl Config {
             retry_cap_seconds: parse_numeric(&store.get("retry_cap_seconds"), 3600),
             disk_warn_mb: parse_numeric(&store.get("disk_warn_mb"), 2048),
             disk_critical_mb: parse_numeric(&store.get("disk_critical_mb"), 512),
+
+            custom_domain: parse_string(&store.get("custom_domain"), "").trim().to_string(),
         }
     }
 
@@ -229,16 +276,24 @@ impl Config {
         Some("production".to_string())
     }
 
-    pub fn get_api_endpoint(&self) -> String {
-        let region = self.region_from_api_key().unwrap();
-        let mode = self.mode_from_api_key().unwrap();
-
-        match mode.as_str() {
-            "staging" => "https://staging-5em2ouy-pghszvpk65pns.au.platformsh.site".to_string(),
-            "dev" => "https://dev-54ta5gq-pghszvpk65pns.au.platformsh.site".to_string(),
-            "local" => "https://aura.lndo.site".to_string(),
-            _ => format!("https://{}.aurabox.app", region),
+    /// Base URL of the Aurabox API this gateway talks to.
+    ///
+    /// A filled custom domain wins once it passes `validate_custom_domain`.
+    /// Otherwise the region in the API key picks `https://{region}.aurabox.app`.
+    ///
+    /// Returns an error, and never a fallback URL, when the custom domain is
+    /// invalid or the key names no region. Every request carries the API key
+    /// as a Bearer token, so callers must not send a request on error: that
+    /// keeps the key off plain HTTP and keeps staging data out of production.
+    pub fn get_api_endpoint(&self) -> Result<String, String> {
+        if let Some(url) = validate_custom_domain(&self.custom_domain)? {
+            return Ok(url);
         }
+
+        let region = self
+            .region_from_api_key()
+            .ok_or_else(|| "API key does not name a region, so no Aurabox URL is available.".to_string())?;
+        Ok(format!("https://{}.aurabox.app", region))
     }
 
     pub fn resolve_study_path(&self, study_uid: &str) -> PathBuf {

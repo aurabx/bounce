@@ -96,20 +96,16 @@ async fn verify_connectivity(app: AppHandle) -> Result<String, String> {
         return Err("API key is malformed (expected aura_<region>_bounce_…).".to_string());
     }
 
-    let endpoint = config.get_api_endpoint();
+    let endpoint = config.get_api_endpoint()?;
     let aura_api = AuraApi::new(app);
 
     aura_api
         .upload_config()
         .await
-        .map(|_| endpoint)
+        .map(|_| endpoint.clone())
         .map_err(|e| {
-            log_error!(
-                "Connectivity check against {} failed: {:#}",
-                config.get_api_endpoint(),
-                e
-            );
-            connectivity_user_message(&e, &config.get_api_endpoint())
+            log_error!("Connectivity check against {} failed: {:#}", endpoint, e);
+            connectivity_user_message(&e, &endpoint)
         })
 }
 

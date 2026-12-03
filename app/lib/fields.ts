@@ -20,6 +20,7 @@ export interface Field {
 
 export const fieldKeys = [
     'api_key',
+    'custom_domain',
     'port',
     'base_dir',
     'ae_title',
@@ -43,6 +44,14 @@ export const fields: Field[] = [{
         fullWidth: true,
     },
     component: ApiKeyInput
+},{
+    config: {
+        label: 'Custom Aurabox domain',
+        key: 'custom_domain',
+        help: 'Leave blank to use Aurabox. To use another Aurabox server, such as staging, paste its full base URL, for example https://example.com.',
+        fullWidth: true,
+    },
+    component: TextInput
 },{
     config: {
         label: 'Port',

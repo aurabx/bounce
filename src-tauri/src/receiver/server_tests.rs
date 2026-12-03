@@ -40,6 +40,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         };
 
         let server = DICOMServer::new_for_test(config, db);
@@ -184,6 +185,7 @@ mod tests {
             retry_cap_seconds: 3600,
             disk_warn_mb: 2048,
             disk_critical_mb: 512,
+            custom_domain: String::new(),
         }
     }
 
@@ -311,6 +313,15 @@ mod tests {
         assert!(gateway_status_client(&config).is_none());
 
         config.ae_title = "   ".to_string();
+        assert!(gateway_status_client(&config).is_none());
+    }
+
+    #[test]
+    fn test_gateway_status_client_none_for_plain_http_custom_domain() {
+        let config = Config {
+            custom_domain: "http://staging.example.com".to_string(),
+            ..status_test_config("aura_au_bounce_TOKEN", "0.0.0.0")
+        };
         assert!(gateway_status_client(&config).is_none());
     }
 
