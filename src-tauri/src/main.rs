@@ -714,6 +714,21 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
+            // macOS sends Reopen when the dock icon is clicked. Closing the
+            // window only hides it, so with no visible windows we show it again.
+            #[cfg(target_os = "macos")]
+            {
+                if let RunEvent::Reopen {
+                    has_visible_windows: false,
+                    ..
+                } = event
+                {
+                    if let Err(e) = focus_or_create_main_window(app_handle) {
+                        log_error!("Failed to show main window on dock reopen: {}", e);
+                    }
+                }
+            }
+
             if let RunEvent::ExitRequested { api, .. } = event {
                 // On Windows and Linux the runtime defaults to terminating
                 // the process when the last window is destroyed. Combined
