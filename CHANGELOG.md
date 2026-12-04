@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-04
+
+### Fixed
+
+- Clicking the Bounce icon in the macOS Dock now shows the main window again after it was closed.
+- The Settings API key edit now has a Save button and closes after saving.
+
 ## [1.11.0] - 2026-12-04
 
 ### Added
