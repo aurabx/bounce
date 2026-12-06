@@ -129,7 +129,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
 
 /// Run an `ALTER TABLE ... ADD COLUMN` statement, treating an existing column
 /// as success so the migration remains idempotent across restarts.
-async fn add_column_if_missing(pool: &SqlitePool, sql: &str) -> Result<()> {
+async fn add_column_if_missing(pool: &SqlitePool, sql: &'static str) -> Result<()> {
     match sqlx::query(sql).execute(pool).await {
         Ok(_) => Ok(()),
         Err(e) => {
