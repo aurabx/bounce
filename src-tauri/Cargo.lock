@@ -105,7 +105,7 @@ name = "app"
 version = "1.11.1"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "dicom",
  "dicom-dictionary-std",
