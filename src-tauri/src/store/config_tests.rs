@@ -537,7 +537,10 @@ mod tests {
             "aura_au_bounce_user_TOKEN_staging",
             "https://staging.example.com",
         );
-        assert_eq!(config.get_api_endpoint().unwrap(), "https://staging.example.com");
+        assert_eq!(
+            config.get_api_endpoint().unwrap(),
+            "https://staging.example.com"
+        );
     }
 
     #[test]
@@ -546,7 +549,10 @@ mod tests {
             "aura_au_bounce_user_TOKEN_production",
             "  https://staging.example.com/  ",
         );
-        assert_eq!(config.get_api_endpoint().unwrap(), "https://staging.example.com");
+        assert_eq!(
+            config.get_api_endpoint().unwrap(),
+            "https://staging.example.com"
+        );
     }
 
     #[test]
@@ -555,7 +561,10 @@ mod tests {
             "aura_au_bounce_user_TOKEN_production",
             "https://example.com/aura/",
         );
-        assert_eq!(config.get_api_endpoint().unwrap(), "https://example.com/aura");
+        assert_eq!(
+            config.get_api_endpoint().unwrap(),
+            "https://example.com/aura"
+        );
     }
 
     #[test]

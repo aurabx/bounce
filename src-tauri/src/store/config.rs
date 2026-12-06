@@ -237,7 +237,9 @@ impl Config {
             disk_warn_mb: parse_numeric(&store.get("disk_warn_mb"), 2048),
             disk_critical_mb: parse_numeric(&store.get("disk_critical_mb"), 512),
 
-            custom_domain: parse_string(&store.get("custom_domain"), "").trim().to_string(),
+            custom_domain: parse_string(&store.get("custom_domain"), "")
+                .trim()
+                .to_string(),
         }
     }
 
@@ -290,9 +292,9 @@ impl Config {
             return Ok(url);
         }
 
-        let region = self
-            .region_from_api_key()
-            .ok_or_else(|| "API key does not name a region, so no Aurabox URL is available.".to_string())?;
+        let region = self.region_from_api_key().ok_or_else(|| {
+            "API key does not name a region, so no Aurabox URL is available.".to_string()
+        })?;
         Ok(format!("https://{}.aurabox.app", region))
     }
 

@@ -48,7 +48,10 @@ impl AuraApi {
     pub async fn upload_config(&self) -> anyhow::Result<Value> {
         let config = load_config(self.app_handle.clone());
 
-        let url = format!("{}/api/bounce/config", config.get_api_endpoint().map_err(anyhow::Error::msg)?);
+        let url = format!(
+            "{}/api/bounce/config",
+            config.get_api_endpoint().map_err(anyhow::Error::msg)?
+        );
 
         println!("pulling uploader config (url: {})", url);
 
@@ -130,7 +133,10 @@ impl AuraApi {
             }
         }
 
-        let url = format!("{}/api/bounce/upload/init", config.get_api_endpoint().map_err(anyhow::Error::msg)?);
+        let url = format!(
+            "{}/api/bounce/upload/init",
+            config.get_api_endpoint().map_err(anyhow::Error::msg)?
+        );
 
         let payload = build_upload_init_payload(
             studies,
@@ -197,7 +203,11 @@ impl AuraApi {
             _ => "start".to_string(),
         };
 
-        let url = format!("{}/api/bounce/upload/{}", config.get_api_endpoint().map_err(anyhow::Error::msg)?, path);
+        let url = format!(
+            "{}/api/bounce/upload/{}",
+            config.get_api_endpoint().map_err(anyhow::Error::msg)?,
+            path
+        );
 
         log_info!("upload_save url {}", url);
         log_info!("upload_save assembly_id {}", assembly_id);
@@ -264,7 +274,9 @@ impl AuraApi {
     /// Report a C-FIND query failure to Aurabox.
     pub async fn post_query_failed(&self, query_id: &str, error: String) -> anyhow::Result<Value> {
         log_info!("Posting C-FIND failure for query {}", query_id);
-        self.query_client()?.post_query_failed(query_id, error).await
+        self.query_client()?
+            .post_query_failed(query_id, error)
+            .await
     }
 
     // -------------------------------------------------------------------
