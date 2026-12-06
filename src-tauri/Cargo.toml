@@ -41,11 +41,11 @@ anyhow = "1.0.79"
 zip = "9.0.5"
 walkdir = "2.5.0"
 fs2 = "0.4.3"
-snafu = "0.8"
+snafu = "0.9"
 tauri-plugin-store = "2"
 tauri-plugin-process = "2"
 tauri-plugin-shell = "2"
-base64 = "0.22.1"
+base64 = "0.23.1"
 uuid = { version = "1.15.1", features = ['v4'] }
 # Hashes the API key into the non-secret site ID sent with remote logs.
 sha2 = "0.10"
