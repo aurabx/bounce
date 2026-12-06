@@ -442,7 +442,12 @@ impl Database {
 
         let mut tx = self.pool.begin().await?;
 
-        let mut query = sqlx::query(&update_sql).bind(now).bind(study_uid);
+        // Audited for injection: the only interpolated parts are a constant
+        // status and a run of `?` placeholders. Every value, including the
+        // eligible statuses, is bound as a parameter.
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(update_sql))
+            .bind(now)
+            .bind(study_uid);
         for status in eligible_statuses {
             query = query.bind(*status);
         }
