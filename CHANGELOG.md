@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.11.2] - 2026-12-07
+
+### Fixed
+
+- Fixed a Tauri security advisory that let remote pages invoke local-only commands.
+- Fixed a security advisory in the bundled SQLite library.
+- Fixed critical advisories in the zip library by updating the auto-updater plugin to 2.14.1.
+- Fixed further security advisories in Rust dependencies, including tokio, quick-xml, plist and rustix.
+
+### Changed
+
+- Upgraded snafu to 0.9, base64 to 0.23, the npm uuid package to 14 and lucide-react to 1.88.
+- Updated patch and minor npm and Cargo dependencies within their existing version ranges.
+
+### Internal
+
+- Applied rustfmt to the `aura_api`, `config` and `config_tests` modules.
+- Dropped support for Node 18, which uuid 14 no longer supports.
+- Updated minimatch under the lint tooling to clear npm audit advisories.
+
 ## [1.11.1] - 2026-12-04
 
 ### Fixed
