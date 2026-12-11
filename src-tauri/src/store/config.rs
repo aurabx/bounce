@@ -88,6 +88,30 @@ pub fn validate_custom_domain(raw: &str) -> Result<Option<String>, String> {
     Ok(Some(url.as_str().trim_end_matches('/').to_string()))
 }
 
+/// A DICOM Unique Identifier (PS3.5) used as a filesystem path component.
+///
+/// Legal UIDs are 1–64 characters of digits and dots, with no leading,
+/// trailing, or consecutive dots. Values that fail this check (path
+/// separators, `..`, letters, empty) must not be joined onto the storage
+/// directory.
+pub fn validated_dicom_uid(uid: &str) -> Option<&str> {
+    let uid = uid.trim_end_matches('\0');
+    if uid.is_empty() || uid.len() > 64 {
+        return None;
+    }
+    if !uid.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    if uid.starts_with('.') || uid.ends_with('.') || uid.contains("..") {
+        return None;
+    }
+    Some(uid)
+}
+
+fn invalid_study_uid() -> String {
+    "invalid DICOM study UID".to_string()
+}
+
 /// Number of hex characters of the SHA-256 digest kept in a log site ID.
 /// 8 characters (32 bits) tell sites apart without being reversible to the
 /// key, which carries far more entropy than the truncated digest.
@@ -298,25 +322,26 @@ impl Config {
         Ok(format!("https://{}.aurabox.app", region))
     }
 
-    pub fn resolve_study_path(&self, study_uid: &str) -> PathBuf {
-        // Actually push the study (you’ll have to adapt to your code)
+    pub fn resolve_study_path(&self, study_uid: &str) -> Result<PathBuf, String> {
+        let uid = validated_dicom_uid(study_uid).ok_or_else(invalid_study_uid)?;
         let mut file_path = PathBuf::from(&self.get_base_dir());
-        file_path.push(study_uid.trim_end_matches('\0'));
-        file_path
+        file_path.push(uid);
+        Ok(file_path)
     }
 
-    pub fn resolve_metadata_path(&self, study_uid: &str) -> PathBuf {
-        // Actually push the study (you'll have to adapt to your code)
+    pub fn resolve_metadata_path(&self, study_uid: &str) -> Result<PathBuf, String> {
+        let uid = validated_dicom_uid(study_uid).ok_or_else(invalid_study_uid)?;
         let mut file_path = PathBuf::from(&self.get_base_dir());
-        file_path.push(study_uid.trim_end_matches('\0').to_string() + ".json");
-        file_path
+        file_path.push(format!("{}.json", uid));
+        Ok(file_path)
     }
 
     /// Path for a retrieve marker file that stores the Aura patient_id
     /// for a study retrieved via C-MOVE.
-    pub fn resolve_retrieve_marker_path(&self, study_uid: &str) -> PathBuf {
+    pub fn resolve_retrieve_marker_path(&self, study_uid: &str) -> Result<PathBuf, String> {
+        let uid = validated_dicom_uid(study_uid).ok_or_else(invalid_study_uid)?;
         let mut file_path = PathBuf::from(&self.get_base_dir());
-        file_path.push(study_uid.trim_end_matches('\0').to_string() + ".retrieve");
-        file_path
+        file_path.push(format!("{}.retrieve", uid));
+        Ok(file_path)
     }
 }

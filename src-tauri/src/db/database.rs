@@ -178,9 +178,15 @@ impl Database {
                 let mut studies_json = Vec::new();
 
                 for study in studies {
-                    // Check if the study directory exists
-                    let study_path = config.resolve_study_path(&study.study_uid);
-                    let exists = study_path.exists();
+                    // Check if the study directory exists. An invalid UID is
+                    // treated as missing rather than joined onto the storage path.
+                    let (exists, path) = match config.resolve_study_path(&study.study_uid) {
+                        Ok(study_path) => (
+                            study_path.exists(),
+                            study_path.to_string_lossy().into_owned(),
+                        ),
+                        Err(_) => (false, String::new()),
+                    };
 
                     let study_json = serde_json::json!({
                         "study_uid": study.study_uid,
@@ -205,7 +211,7 @@ impl Database {
                         "updated_at": study.updated_at,
                         "sent_at": study.sent_at,
                         "exists": exists,
-                        "path": study_path.to_string_lossy(),
+                        "path": path,
                     });
 
                     studies_json.push(study_json);

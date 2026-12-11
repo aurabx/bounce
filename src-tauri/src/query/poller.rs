@@ -321,25 +321,35 @@ async fn execute_single_retrieve(api: &AuraApi, config: &Config, retrieve: Retri
             // include the patient_id in the upload init payload, which
             // allows Aura to auto-match the study to the correct patient.
             if let Some(ref patient_id) = retrieve.patient_id {
-                let marker_path = config.resolve_retrieve_marker_path(&retrieve.study_instance_uid);
-                // patient_id stays out of the log: Info lines are shipped
-                // off-site when remote logging is on.
-                log_info!(
-                    "Query poller: writing retrieve marker at {:?} for study {}",
-                    marker_path,
-                    retrieve.study_instance_uid,
-                );
-                if let Err(e) = std::fs::write(&marker_path, patient_id) {
-                    log_error!(
-                        "Query poller: failed to write retrieve marker for {}: {}",
-                        retrieve.study_instance_uid,
-                        e,
-                    );
-                } else {
-                    log_info!(
-                        "Query poller: wrote retrieve marker for study {}",
-                        retrieve.study_instance_uid,
-                    );
+                match config.resolve_retrieve_marker_path(&retrieve.study_instance_uid) {
+                    Ok(marker_path) => {
+                        // patient_id stays out of the log: Info lines are shipped
+                        // off-site when remote logging is on.
+                        log_info!(
+                            "Query poller: writing retrieve marker at {:?} for study {}",
+                            marker_path,
+                            retrieve.study_instance_uid,
+                        );
+                        if let Err(e) = std::fs::write(&marker_path, patient_id) {
+                            log_error!(
+                                "Query poller: failed to write retrieve marker for {}: {}",
+                                retrieve.study_instance_uid,
+                                e,
+                            );
+                        } else {
+                            log_info!(
+                                "Query poller: wrote retrieve marker for study {}",
+                                retrieve.study_instance_uid,
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        log_error!(
+                            "Query poller: not writing retrieve marker for {}: {}",
+                            retrieve.study_instance_uid,
+                            e,
+                        );
+                    }
                 }
             } else {
                 log_error!(

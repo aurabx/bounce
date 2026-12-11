@@ -80,7 +80,9 @@ impl AuraApi {
         );
 
         let config = load_config(self.app_handle.clone());
-        let json_path = config.resolve_metadata_path(&study_uid);
+        let json_path = config
+            .resolve_metadata_path(&study_uid)
+            .map_err(anyhow::Error::msg)?;
 
         let json_content = fs::read_to_string(&json_path)?;
         let json_value: Value = serde_json::from_str::<Value>(&json_content)?;
@@ -91,7 +93,9 @@ impl AuraApi {
         // Check for a retrieve marker file. If present, the study was
         // retrieved via C-MOVE and we know the Aura patient_id to include
         // in the upload init so the transfer is auto-matched to the patient.
-        let retrieve_marker_path = config.resolve_retrieve_marker_path(&study_uid);
+        let retrieve_marker_path = config
+            .resolve_retrieve_marker_path(&study_uid)
+            .map_err(anyhow::Error::msg)?;
 
         log_info!(
             "upload_init: checking for retrieve marker at {:?} (exists={})",
