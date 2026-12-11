@@ -21,7 +21,7 @@ jobs:
       release_upload_url: ${{ steps.get_or_create_release.outputs.release_upload_url }}
       tag_name: ${{ steps.get_or_create_release.outputs.tag_name }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Get app version
         id: get_version
@@ -71,7 +71,7 @@ jobs:
           cat release-notes.md
 
       - name: Stash release notes
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-notes
           path: release-notes.md
@@ -151,7 +151,7 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install dependencies (Ubuntu only)
         if: matrix.platform == 'ubuntu-22.04'
@@ -160,12 +160,12 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Setup Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: lts/*
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
@@ -197,7 +197,7 @@ jobs:
           echo "Certificate imported."
 
       - name: Build the app
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -224,7 +224,7 @@ jobs:
 
       - name: Stash macOS-arm64 signature
         if: matrix.platform == 'macos-latest' && matrix.target == 'aarch64-apple-darwin'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: sig-macos-arm64
           path: src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
@@ -232,7 +232,7 @@ jobs:
 
       - name: Stash macOS-intel signature
         if: matrix.platform == 'macos-latest' && matrix.target == 'x86_64-apple-darwin'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: sig-macos-intel
           path: src-tauri/target/x86_64-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
@@ -240,7 +240,7 @@ jobs:
 
       - name: Stash Linux signature
         if: matrix.platform == 'ubuntu-22.04'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: sig-linux
           path: src-tauri/target/release/bundle/appimage/*.AppImage.sig
@@ -248,7 +248,7 @@ jobs:
 
       - name: Stash Windows signature
         if: matrix.platform == 'windows-latest'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: sig-windows
           path: src-tauri/target/release/bundle/nsis/*-setup.exe.sig
@@ -260,28 +260,28 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Download macOS arm64 signature
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: sig-macos-arm64
           path: sigs/macos-arm64
 
       - name: Download macOS intel signature
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: sig-macos-intel
           path: sigs/macos-intel
 
       - name: Download Linux signature
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: sig-linux
           path: sigs/linux
 
       - name: Download Windows signature
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: sig-windows
           path: sigs/windows
@@ -360,7 +360,7 @@ jobs:
           gh release upload "$TAG" latest.json#latest.json --clobber --repo "$REPO"
 
       - name: Download release notes
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-notes
           path: notes
