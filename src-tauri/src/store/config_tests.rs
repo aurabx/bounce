@@ -1,6 +1,9 @@
 #[cfg(test)]
 mod tests {
-    use super::super::config::{api_key_from_value, validate_custom_domain, Config};
+    use super::super::config::{
+        api_key_from_value, validate_custom_domain, validated_dicom_uid, Config,
+    };
+    use std::path::PathBuf;
 
     #[test]
     fn test_region_from_api_key_valid() {
@@ -346,7 +349,7 @@ mod tests {
         };
 
         let study_uid = "1.2.3.4.5".to_string();
-        let path = config.resolve_study_path(&study_uid);
+        let path = config.resolve_study_path(&study_uid).unwrap();
 
         assert_eq!(path.to_str().unwrap(), "/tmp/dicom_storage/1.2.3.4.5");
     }
@@ -371,7 +374,7 @@ mod tests {
         };
 
         let study_uid = "1.2.3.4.5\0\0".to_string();
-        let path = config.resolve_study_path(&study_uid);
+        let path = config.resolve_study_path(&study_uid).unwrap();
 
         // Should trim null terminators
         assert_eq!(path.to_str().unwrap(), "/tmp/dicom_storage/1.2.3.4.5");
@@ -397,7 +400,7 @@ mod tests {
         };
 
         let study_uid = "1.2.3.4.5".to_string();
-        let path = config.resolve_metadata_path(&study_uid);
+        let path = config.resolve_metadata_path(&study_uid).unwrap();
 
         assert_eq!(path.to_str().unwrap(), "/tmp/dicom_storage/1.2.3.4.5.json");
     }
@@ -422,9 +425,73 @@ mod tests {
         };
 
         let study_uid = "1.2.3.4.5\0".to_string();
-        let path = config.resolve_metadata_path(&study_uid);
+        let path = config.resolve_metadata_path(&study_uid).unwrap();
 
         assert_eq!(path.to_str().unwrap(), "/tmp/dicom_storage/1.2.3.4.5.json");
+    }
+
+    #[test]
+    fn validated_dicom_uid_accepts_legal_uids() {
+        assert_eq!(
+            validated_dicom_uid("1.2.840.113619.2.5"),
+            Some("1.2.840.113619.2.5")
+        );
+        assert_eq!(validated_dicom_uid("1.2.3\0\0"), Some("1.2.3"));
+        let max = "1".repeat(64);
+        assert_eq!(validated_dicom_uid(&max), Some(max.as_str()));
+    }
+
+    #[test]
+    fn validated_dicom_uid_rejects_path_traversal() {
+        for bad in [
+            "..",
+            ".",
+            "../etc/passwd",
+            "..\\windows",
+            "1.2/../etc",
+            "1.2.3/4",
+            "1.2.3\\4",
+            "1..2",
+            ".123",
+            "123.",
+            "",
+            "\0",
+            "1.2.3.ankle",
+        ] {
+            assert!(
+                validated_dicom_uid(bad).is_none(),
+                "expected {:?} to be rejected",
+                bad
+            );
+        }
+        assert!(validated_dicom_uid(&"1".repeat(65)).is_none());
+    }
+
+    #[test]
+    fn resolve_study_path_rejects_traversal() {
+        let config = Config {
+            api_key: "aura_au_bounce_user_TOKEN_production".to_string(),
+            port: 9090,
+            ip_address: "0.0.0.0".to_string(),
+            ae_title: "BOUNCE".to_string(),
+            base_dir: "/tmp/dicom_storage".to_string(),
+            delete_after_success: "no".to_string(),
+            send_logs: "no".to_string(),
+            permissive_mode: "no".to_string(),
+            max_upload_attempts: 10,
+            retry_base_seconds: 30,
+            retry_cap_seconds: 3600,
+            disk_warn_mb: 2048,
+            disk_critical_mb: 512,
+            custom_domain: String::new(),
+        };
+
+        assert!(config.resolve_study_path("../../../etc/passwd").is_err());
+        assert!(config.resolve_metadata_path("../x").is_err());
+        assert!(config.resolve_retrieve_marker_path("..").is_err());
+
+        let path = config.resolve_study_path("1.2.840.10008.1.2").unwrap();
+        assert_eq!(path, PathBuf::from("/tmp/dicom_storage/1.2.840.10008.1.2"));
     }
 
     #[test]

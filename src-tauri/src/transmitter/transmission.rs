@@ -1,6 +1,7 @@
 use crate::aura::aura_api::AuraApi;
 use crate::db::database::{study_status, Database};
 use crate::receiver::metadata::Metadata;
+use crate::store::config::validated_dicom_uid;
 use crate::transmitter::backoff::{next_retry_delay, RetryPolicy};
 use crate::{load_config, log_error, log_info};
 use anyhow::{anyhow, Context, Result};
@@ -317,7 +318,7 @@ impl Transmission {
             &upload_id
         );
 
-        let study_path = self.resolve_study_path(&study_uid);
+        let study_path = self.resolve_study_path(&study_uid)?;
 
         log_info!("Preparing to send study: {:?}", &study_path);
 
@@ -414,10 +415,11 @@ impl Transmission {
 
         // Clean up retrieve marker file if it exists (created by the
         // poller when a study is retrieved via C-MOVE).
-        let retrieve_marker_path = config.resolve_retrieve_marker_path(&study_uid);
-        if retrieve_marker_path.exists() {
-            if let Err(e) = std::fs::remove_file(&retrieve_marker_path) {
-                log_error!("Failed to delete retrieve marker: {}", e);
+        if let Ok(retrieve_marker_path) = config.resolve_retrieve_marker_path(&study_uid) {
+            if retrieve_marker_path.exists() {
+                if let Err(e) = std::fs::remove_file(&retrieve_marker_path) {
+                    log_error!("Failed to delete retrieve marker: {}", e);
+                }
             }
         }
 
@@ -436,29 +438,24 @@ impl Transmission {
         Ok(())
     }
 
-    fn resolve_study_path(&self, study_uid: &str) -> PathBuf {
+    fn resolve_study_path(&self, study_uid: &str) -> Result<PathBuf> {
         let config = load_config(self.app_handle.clone());
-
-        // Actually push the study (you’ll have to adapt to your code)
-        let mut file_path = PathBuf::from(config.get_base_dir());
-        file_path.push(study_uid.trim_end_matches('\0'));
-        // file_path.push(study_uid.to_string());
-
-        file_path
+        config.resolve_study_path(study_uid).map_err(|e| anyhow!(e))
     }
 
-    fn resolve_study_archive_path(&self, study_uid: &str) -> PathBuf {
+    fn resolve_study_archive_path(&self, study_uid: &str) -> Result<PathBuf> {
+        let uid =
+            validated_dicom_uid(study_uid).ok_or_else(|| anyhow!("invalid DICOM study UID"))?;
         let config = load_config(self.app_handle.clone());
-
         let file_path = PathBuf::from(config.get_base_dir());
-        file_path.join(study_uid.to_owned() + ".zip")
+        Ok(file_path.join(format!("{}.zip", uid)))
     }
 
-    fn resolve_study_meta_path(&self, study_uid: &str) -> PathBuf {
+    fn resolve_study_meta_path(&self, study_uid: &str) -> Result<PathBuf> {
         let config = load_config(self.app_handle.clone());
-
-        let file_path = PathBuf::from(config.get_base_dir());
-        file_path.join(study_uid.to_owned() + ".json")
+        config
+            .resolve_metadata_path(study_uid)
+            .map_err(|e| anyhow!(e))
     }
 
     pub async fn zip_folder<T, I>(it: I, prefix: &Path, writer: T) -> anyhow::Result<()>
@@ -503,13 +500,14 @@ impl Transmission {
     }
 
     async fn compress_study(&self, study_uid: String) -> Result<PathBuf> {
-        //let archive_path = study_path.with_extension("zip");
+        let uid =
+            validated_dicom_uid(&study_uid).ok_or_else(|| anyhow!("invalid DICOM study UID"))?;
         let config = load_config(self.app_handle.clone());
         let output_path = PathBuf::from(config.get_base_dir());
-        let archive_path = output_path.clone().join(study_uid.clone() + ".zip");
+        let archive_path = output_path.join(format!("{}.zip", uid));
         log_info!("Compressing with_extension {archive_path:?}");
 
-        let study_path_buf = output_path.join(study_uid);
+        let study_path_buf = output_path.join(uid);
         log_info!("compressing study_path {study_path_buf:?}");
 
         let study_path = study_path_buf.as_path();
@@ -533,7 +531,7 @@ impl Transmission {
     }
 
     async fn delete_local_study_files(&self, study_uid: String) -> Result<()> {
-        let study_path = self.resolve_study_path(&study_uid);
+        let study_path = self.resolve_study_path(&study_uid)?;
 
         if study_path.exists() {
             fs::remove_dir_all(study_path.as_path())
@@ -545,7 +543,7 @@ impl Transmission {
     }
 
     async fn delete_local_compressed_study(&self, study_uid: String) -> Result<()> {
-        let archive_path = self.resolve_study_archive_path(&study_uid);
+        let archive_path = self.resolve_study_archive_path(&study_uid)?;
 
         if archive_path.exists() {
             fs::remove_file(archive_path.as_path())
@@ -557,7 +555,7 @@ impl Transmission {
     }
 
     pub async fn delete_local_study_meta(&self, study_uid: String) -> Result<()> {
-        let meta_path = self.resolve_study_meta_path(&study_uid);
+        let meta_path = self.resolve_study_meta_path(&study_uid)?;
 
         if meta_path.exists() {
             fs::remove_file(meta_path.as_path())
