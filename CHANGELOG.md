@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.11.3] - 2026-12-11
+
+### Security
+
+- Reject path traversal in study UID paths (#27).
+- Bump `open` to 5.4.0 and `zerovec` to 0.11.8 (#26).
+- Pin GitHub Actions to commit SHAs (#26).
+
 ## [1.11.2] - 2026-12-07
 
 ### Fixed
