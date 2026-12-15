@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.11.4] - 2026-12-15
+
+### Security
+
+- Bump Next.js from 15.5.29 to 15.5.31 for the December 2026 security release (#29).
+
 ## [1.11.3] - 2026-12-11
 
 ### Security
