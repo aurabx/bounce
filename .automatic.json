@@ -22,13 +22,13 @@
   "file_rules": {
     "_project": [
       "automatic-service",
-      "automatic-code",
-      "automatic-prose",
       "local-git-rules",
-      "local-rules",
-      "process-copy",
-      "general-copy",
-      "automatic-choosing-subagents"
+      "automatic-choosing-subagents",
+      "compact-process",
+      "compact-code",
+      "compact-general",
+      "compact-prose",
+      "thinking-effort"
     ]
   },
   "id": "f540e3fc-e2ef-4a14-aa1d-ed8752ff24ba",
@@ -64,7 +64,11 @@
     "codex-plans",
     "nightowl",
     "aurabox-rest-api",
-    "subagent-coding-workflow"
+    "subagent-coding-workflow",
+    "upgrade-dependencies",
+    "architecture-md",
+    "automatic-database-design",
+    "automatic-qa-review"
   ],
   "tools": [
     "dev-servers"
